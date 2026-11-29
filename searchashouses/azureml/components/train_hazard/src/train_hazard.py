@@ -10,12 +10,14 @@ and every risk type gets its own decision threshold, picked on a validation part
 alerts.
 
 Output folder: encoder/ (fine-tuned encoder + tokenizer), head.pt, hazard_config.json (labels,
-thresholds, base model) and metrics.json (validation F1 per label and macro-F1).
+thresholds, base model) and metrics.json (validation F1 per label and macro-F1). In Azure ML the
+settings, the loss per epoch, F1 per label, macro-F1 and the thresholds also go to MLflow (#25).
 """
 
 import argparse
 import json
 import random
+import re
 import time
 from pathlib import Path
 
@@ -76,8 +78,36 @@ def predict(model, tokenizer, texts: list[str], max_length: int, batch_size: int
     return rows
 
 
+def mlflow_or_none():
+    """The mlflow module when it is installed (always in train-cpu), else None (local runs).
+
+    In an Azure ML job the tracking URI is already set, so mlflow.log_* writes to the job's run.
+    """
+    try:
+        import mlflow
+    except ImportError:
+        return None
+    return mlflow
+
+
+def slug(label: str) -> str:
+    """'Health risk / other' -> 'health_risk_other' (a safe MLflow metric name)."""
+    return re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+
+
+def log_results(mlflow, metrics: dict, config: dict) -> None:
+    """Macro-F1, F1 per label and the threshold per label as MLflow metrics, config as a file."""
+    mlflow.log_metrics({k: float(v) for k, v in metrics.items() if k != "val_per_label_f1"})
+    mlflow.log_metrics({f"f1_{slug(k)}": v for k, v in metrics["val_per_label_f1"].items()})
+    mlflow.log_metrics({f"threshold_{slug(k)}": v for k, v in config["thresholds"].items()})
+    mlflow.log_dict(config, "hazard_config.json")
+
+
 def train(args) -> dict:
     started = time.time()
+    mlflow = mlflow_or_none()
+    if mlflow:
+        mlflow.log_params({k: v for k, v in vars(args).items() if k not in ("documents", "output")})
     random.seed(args.seed)
     torch.manual_seed(args.seed)
 
@@ -121,6 +151,8 @@ def train(args) -> dict:
             optimizer.step()
             total, steps = total + loss.item(), steps + 1
         print(f"epoch {epoch}: train loss {total / steps:.4f} ({time.time() - started:.0f} s)")
+        if mlflow:
+            mlflow.log_metric("train_loss", total / steps, step=epoch)
 
     probs = predict(model, tokenizer, [r["text"] for r in val_part], args.max_length)
     thresholds = hl.choose_thresholds(probs, y_val)
@@ -141,6 +173,8 @@ def train(args) -> dict:
     (out / "hazard_config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False),
                                             encoding="utf-8")
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    if mlflow:
+        log_results(mlflow, metrics, config)
     return metrics
 
 

@@ -4,7 +4,7 @@ Updated in every PR that closes an issue (see .claude/rules/context-update.md). 
 ## Status
 - Current milestone: M2 Training pipeline & CI
 - Done: issue plan (90 issues), labels and milestones; #6 repository skeleton (PR #91); #7 CLAUDE.md, .claude/ and templates (PR #92); #8 report skeleton (PR #93); #9 workspace and cpu-cluster (PR #94); #11 check_idle.py + auto-shutdown (PR #95); #10 datastores (PR #96); #5 budget alert (PR #97); #12 training environment (PR #98); #31 ci.yml (PR #99); #4 Safety Gate source and attribution (PR #100); #13 safetygate.py (PR #101); #14 safetygate_alerts data asset (PR #102); #17 explore alerts notebook (PR #103); #18 component skeletons (PR #104); #15 ABO ingest part 1 (PR #105); #16 ABO data assets (PR #106); #1 GitHub-to-Azure login (PR #107); #2 local Kubernetes cluster (PR #108); #3 LLM for the review note (PR #109); #19 validate_alerts (PR #110)
-- In progress: #20 build_pairs (PR #111); #24 train_hazard part 1 (PR #112)
+- In progress: #20 build_pairs (PR #111); #24 train_hazard part 1 (PR #112); #25 train_hazard part 2 (PR #114, stacked on #112)
 - M1 Setup & data: done (all issues closed 2026-11-28)
 - Next up (status:ready):
   - #33 [ci-cd] Fail CI when a component has no unit test (better after #20, see #104)
@@ -28,6 +28,7 @@ Updated in every PR that closes an issue (see .claude/rules/context-update.md). 
 | CI | `.github/workflows/ci.yml`: jobs `ruff` and `pytest` (Python 3.11, setup packages installed) on PRs to main and pushes to main; `pull_request` trigger only, read-only token. Branch protection on main requires both checks | #31 |
 | Alert filtering in validate_alerts | Implemented in #19 (validate_alerts:1): 27 -> 23 risk types, 83 -> 31 categories, 1,238 placeholders removed, glued barcodes split in 348 alerts. Keep all alerts (decided 2026-11-26): Motor vehicles (1,154 recalls, no barcodes) and "Other types of alerts" (150) stay in. Cleaning list from the notebook: "Unknown" -> empty; split glued EAN codes; risk types and categories compared case- and space-insensitively, keeping the most common spelling (general rule, not a fixed list: chemical -> Chemical, "Other - disposable electronic cigarette" -> "Other - Disposable electronic cigarette"); split glued labels ("Explosion and poisoning from inhalation" -> Explosion + Poisoning from inhalation); "Health risk" -> "Health risk / other"; group one-off "Other - ..." categories; group risk types with < 50 alerts for the classifier | #17, #19 |
 | train_hazard design | Input = build_pairs `documents`, only split=train (test alerts stay unseen); random 15% validation for thresholds. Encoder sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (revision e8f8c21, Apache 2.0), mean pooling + linear head, sigmoid multi-label. Risk types with < 50 train alerts -> `Health risk / other` (16 labels). pos_weight = sqrt(neg/pos), max 30. Threshold per label = best validation F1 on 0.05-0.95, 0.5 if < 5 positives. Defaults: top 4 of 12 layers trainable, lr 1e-4 (head 1e-3), 4 epochs, batch 32, 128 tokens; encoder kept in eval mode (dropout made CPU attention 4x slower). Local runs: top 2 layers 0.587, top 4 layers 0.654 validation macro-F1 (TF-IDF + LR check on the same split: 0.690) | #24 |
+| train_hazard component and cluster run | `train_hazard:1`: input `documents`, settings epochs / unfreeze_layers / lr / val_share / seed, output `model`. MLflow: params, `train_loss` per epoch, `val_macro_f1`, `val_macro_f1_at_0_5`, `f1_<label>`, `threshold_<label>`, artifact hazard_config.json. `cluster_run.yml` = validate_alerts:1 -> build_pairs:1 -> train_hazard (timeout 4 h): 33.9 min, hazard step 26.9 min, about $0.12; val macro-F1 0.654, identical to the local run. Time-based validation split tried and dropped (test macro-F1 0.553 -> 0.470) | #25 |
 | Component skeletons (#18) | Written by hand: the module 1.4 agent skill is not available in this project (decided 2026-11-26) | #18 |
 | ABO source | Unpacked files from the public ABO bucket (CC BY 4.0): 16 listing files + images.csv.gz (about 95 MB, no 3 GB archive). 147,702 listings, 145,615 products: the same product can be listed in several marketplaces in another language, so a listing = item_id + domain_name. Language picked per listing: en, then nl, then fr, else the first; all titles kept. Titles in en 122,734, nl 3,555, fr 6,570; 44% phone cases (mostly amazon.in). Photo subset: 5,000 products, seed 42, small images (4,890 distinct files). Credit text in both READMEs | #15 |
 | GitHub-to-Azure login | OIDC, no stored secret (same method as the course lab): app registration `github-searchashouses` with a federated credential for `repo:DmytroYolkin@104588396/SearchAsHouses@1465532844:environment:azure-ml` (the repo uses GitHub's immutable subject format with numeric IDs). Role: AzureML Data Scientist on the workspace only. GitHub environment `azure-ml` may only be used from main; environment secrets AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (masked in logs). Workflows need `permissions: id-token: write`, `environment: azure-ml` and `azure/login@v3`. Check: `.github/workflows/azure-login-check.yml` (green) | #1 |
@@ -43,6 +44,7 @@ Updated in every PR that closes an issue (see .claude/rules/context-update.md). 
 |---|---|
 | train-cpu environment | 1 |
 | validate_alerts component | 1 |
+| train_hazard component | 1 |
 | safetygate_alerts data asset | 1 (pull 2026-11-26: 12,135 alerts, 149 weekly reports, alerts 2023-12-20 to 2026-11-26; datastore `alerts`, path safetygate/2026-11-26/) |
 | abo_listings data asset | 1 (pull 2026-11-27: 147,702 listings of 145,615 products; datastore `listings`, path abo/2026-11-27/) |
 | abo_photos data asset | 1 (5,000 products, 4,890 small image files + photo_subset.csv; datastore `images`, path abo/2026-11-27/) |
@@ -53,7 +55,7 @@ Updated in every PR that closes an issue (see .claude/rules/context-update.md). 
 | Service images (GHCR tag) | none |
 
 ## Latest metrics (evaluate)
-recall@10 translated / hand-written, precision, false flags per 1,000, language gap, hazard macro-F1: none yet
+recall@10 translated / hand-written, precision, false flags per 1,000, language gap, hazard macro-F1: none yet from evaluate. train_hazard:1 (cluster run icy_room_mz5j0gz64v): validation macro-F1 0.654
 
 ## Azure credit
 $90 left: budget shows EUR 0.00 spent (checked 2026-11-25; Azure cost data can lag up to a day)
@@ -61,7 +63,8 @@ $90 left: budget shows EUR 0.00 spent (checked 2026-11-25; Azure cost data can l
 ## Open bugs and risks
 - Public repo: secret scanning and push protection are off (Settings > Code security)
 - Self-hosted runner on a public repo: fork PRs must never reach it (see #57)
-- Hazard classifier under the TF-IDF + LR check on validation (0.654 vs 0.690, target = baseline + 5): sweep #71 (more layers, lr, epochs), real baseline #26, test comparison #27
+- Hazard target not met: on the 295 test alerts the model (top 4 layers) has macro-F1 0.553 vs TF-IDF + LR 0.510 (+4.3, bootstrap 95% CI -1.1 to +9.6; all 12 layers: +3.6); on labels with >= 10 test positives and on micro-F1 it is 1 point under TF-IDF. Research in #113 (evaluation folds, hybrid model, target definition); #71 waits for it
+- Local .venv: azureml-mlflow 1.62 wants azure-storage-blob <= 12.27.1, the Azure ML SDK (datalake) >= 12.31.1; keep 12.31.1 (reading MLflow metrics still works)
 - Git Bash rewrites arguments that start with `/` (e.g. `--scope /subscriptions/...`) into Windows paths, giving `MissingSubscription`: prefix such az commands with `MSYS_NO_PATHCONV=1`
 - Local cluster needs Docker Desktop running; on this laptop host.docker.internal resolves to an unreachable IP, so k3d-cluster.yaml pins the API to 127.0.0.1
 - Azure CLI 2.77: `az resource list` returns nothing and some error replies fail with "content already consumed"; use `az rest` or the SDK (check_idle.py uses the SDK). `az ml job create --stream` shows AuthenticationFailed while streaming logs although the job runs fine; read logs with `ml_client.jobs.download`
@@ -92,3 +95,4 @@ $90 left: budget shows EUR 0.00 spent (checked 2026-11-25; Azure cost data can l
 | 2026-11-28 | #109 | #3 | LLM spike: gpt-4.1-mini (Azure OpenAI) chosen over local granite4:3b / qwen3.5:4b; services/llm_guard/llm_spike.py; test resource deleted |
 | 2026-11-28 | #110 | #19 | validate_alerts: placeholders, barcode lists, spelling rule for risk types and categories, glued labels, Other grouping; 7 unit tests; component validate_alerts:1 registered |
 | 2026-11-28 | #112 | #24 | train_hazard part 1: hazard_labels.py (labels, class weights, thresholds, F1) + train_hazard.py (MiniLM multi-label, top 4 layers); 7 unit tests; local run val macro-F1 0.654 |
+| 2026-11-30 | #114 | #25 | train_hazard component.yml + MLflow logging + cluster_run.yml; pipeline run completed (34 min, ~$0.12, val macro-F1 0.654); train_hazard:1 registered; target check on test: +4.3 vs TF-IDF, not met -> research issue #113 |
