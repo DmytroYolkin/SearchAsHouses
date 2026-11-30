@@ -1,7 +1,9 @@
-"""Unit tests for the train_hazard labels and thresholds (#24). Standard library only, no torch."""
+"""Unit tests for train_hazard: labels and thresholds (#24, no torch) and MLflow names (#25)."""
 
 import sys
 from pathlib import Path
+
+import pytest
 
 PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
 sys.path.insert(0, str(PROJECT / "azureml" / "components" / "train_hazard" / "src"))
@@ -69,3 +71,28 @@ def test_validation_split_is_by_alert_and_repeatable():
     assert len(val) == 15 and len(train) == 85
     assert not {r["alert_id"] for r in train} & {r["alert_id"] for r in val}
     assert hl.split_validation(data, share=0.15, seed=42) == (train, val)
+
+
+def test_results_go_to_mlflow_with_safe_names():
+    pytest.importorskip("torch")  # train_hazard.py needs torch: runs locally, skipped in CI
+    import train_hazard as th
+
+    class FakeMlflow:
+        def __init__(self):
+            self.metrics, self.files = {}, {}
+
+        def log_metrics(self, values):
+            self.metrics.update(values)
+
+        def log_dict(self, data, name):
+            self.files[name] = data
+
+    fake = FakeMlflow()
+    metrics = {"val_macro_f1": 0.7, "labels": 2,
+               "val_per_label_f1": {"Chemical": 0.9, "Health risk / other": 0.5}}
+    config = {"thresholds": {"Chemical": 0.3, "Health risk / other": 0.5}}
+    th.log_results(fake, metrics, config)
+    assert fake.metrics == {"val_macro_f1": 0.7, "labels": 2.0, "f1_chemical": 0.9,
+                            "f1_health_risk_other": 0.5, "threshold_chemical": 0.3,
+                            "threshold_health_risk_other": 0.5}
+    assert fake.files == {"hazard_config.json": config}

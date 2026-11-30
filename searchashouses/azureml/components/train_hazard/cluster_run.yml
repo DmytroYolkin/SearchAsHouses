@@ -1,0 +1,38 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Cluster run of train_hazard (#25), from the registered data assets:
+#   validate_alerts -> build_pairs -> train_hazard.
+# The full training pipeline comes in #30 (azureml/pipelines/train_pipeline.yml).
+# Run from searchashouses/:  az ml job create -f azureml/components/train_hazard/cluster_run.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h) for about 35 minutes (~$0.12, #25); it scales back to 0 after.
+type: pipeline
+display_name: train_hazard cluster run
+experiment_name: train-hazard
+description: validate_alerts:1 -> build_pairs:1 -> train_hazard on cpu-cluster.
+settings:
+  default_compute: azureml:cpu-cluster
+
+jobs:
+  validate:
+    type: command
+    component: azureml:validate_alerts:1
+    inputs:
+      alerts:
+        type: uri_folder
+        path: azureml:safetygate_alerts:1
+
+  pairs:
+    type: command
+    component: azureml:build_pairs:1
+    inputs:
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      listings:
+        type: uri_folder
+        path: azureml:abo_listings:1
+
+  hazard:
+    type: command
+    component: ./component.yml
+    inputs:
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+    limits:
+      timeout: 14400  # stop after 4 hours, whatever happens
