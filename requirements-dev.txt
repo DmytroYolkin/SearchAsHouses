@@ -1,3 +1,6 @@
 # Lint and test tools for local work and CI (pinned so every run uses the same versions).
 ruff==0.17.6
 pytest==9.2.0
+# Needed by the TF-IDF + LR baseline test (#26); the same version as in the train-cpu image,
+# which gets scikit-learn through sentence-transformers.
+scikit-learn==1.9.1
