@@ -13,7 +13,8 @@ sentence-transformers' Trainer needs the `datasets` and `accelerate` packages, w
 the train-cpu image, so this is a plain PyTorch loop that calls the library's loss directly.
 
 Output folder: the fine-tuned SentenceTransformer (model.save), matcher_config.json and
-metrics.json (validation recall@10 before and after training).
+metrics.json (validation recall@10 before and after training). In Azure ML the settings, the
+train loss (every LOG_EVERY batches and per epoch) and the metrics also go to MLflow (#22).
 """
 
 import argparse
@@ -29,6 +30,7 @@ from sentence_transformers.sentence_transformer.losses import MultipleNegativesR
 
 BASE_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 BASE_REVISION = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"  # pinned, the same as train_hazard
+LOG_EVERY = 20  # batches between two train_loss points in MLflow
 
 
 def freeze_lower_layers(model, unfreeze_layers: int) -> int:
@@ -58,8 +60,28 @@ def val_recall(model, val_pairs: list[dict], all_pairs: list[dict], k: int = 10)
                           [p["alert_id"] for p in val_pairs], k)
 
 
+def mlflow_or_none():
+    """The mlflow module when it is installed (always in train-cpu), else None (local runs).
+
+    In an Azure ML job the tracking URI is already set, so mlflow.log_* writes to the job's run.
+    """
+    try:
+        import mlflow
+    except ImportError:
+        return None
+    return mlflow
+
+
+def log_results(mlflow, metrics: dict) -> None:
+    """The numbers of metrics.json as MLflow metrics (missing values are skipped)."""
+    mlflow.log_metrics({k: float(v) for k, v in metrics.items() if v is not None})
+
+
 def train(args) -> dict:
     started = time.time()
+    mlflow = mlflow_or_none()
+    if mlflow:
+        mlflow.log_params({k: v for k, v in vars(args).items() if k not in ("pairs", "output")})
     random.seed(args.seed)
     torch.manual_seed(args.seed)
 
@@ -76,7 +98,7 @@ def train(args) -> dict:
 
     loss_fn = MultipleNegativesRankingLoss(model)  # scale 20, cosine similarity
     optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
-    losses = []
+    losses, batch_number = [], 0  # batch_number counts batches over all epochs
     for epoch in range(1, args.epochs + 1):
         # eval mode = no dropout: much faster attention on CPU (measured in #24); still trains.
         model.eval()
@@ -88,14 +110,18 @@ def train(args) -> dict:
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
-            total, steps = total + loss.item(), steps + 1
+            total, steps, batch_number = total + loss.item(), steps + 1, batch_number + 1
+            if mlflow and batch_number % LOG_EVERY == 0:
+                mlflow.log_metric("train_loss", loss.item(), step=batch_number)
         losses.append(total / steps)
+        if mlflow:
+            mlflow.log_metric("epoch_loss", losses[-1], step=epoch)
         print(f"epoch {epoch}: train loss {losses[-1]:.4f} ({time.time() - started:.0f} s)")
 
     recall_after = val_recall(model, val_pairs, pairs)
     print(f"validation recall@10 after training: {recall_after:.3f}")
     metrics = {"val_recall_at_10_before": recall_before, "val_recall_at_10": recall_after,
-               "train_loss": losses[-1] if losses else None, "train_pairs": len(train_pairs),
+               "final_epoch_loss": losses[-1] if losses else None, "train_pairs": len(train_pairs),
                "val_pairs": len(val_pairs), "train_seconds": round(time.time() - started)}
 
     out = Path(args.output)
@@ -105,6 +131,9 @@ def train(args) -> dict:
               "similarity": "cosine (normalized vectors)"}
     (out / "matcher_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     (out / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    if mlflow:
+        log_results(mlflow, metrics)
+        mlflow.log_dict(config, "matcher_config.json")
     return metrics
 
 

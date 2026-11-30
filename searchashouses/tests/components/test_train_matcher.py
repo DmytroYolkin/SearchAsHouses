@@ -1,8 +1,10 @@
-"""Unit tests for the matcher pair loader and batching (#21). Standard library only, no torch."""
+"""Unit tests for train_matcher: pair loader and batching (#21, no torch), MLflow (#22)."""
 
 import json
 import sys
 from pathlib import Path
+
+import pytest
 
 PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
 sys.path.insert(0, str(PROJECT / "azureml" / "components" / "train_matcher" / "src"))
@@ -55,3 +57,19 @@ def test_recall_at_k():
     ranked = [["A1", "A2"], ["A3", "A1"], ["A2", "A3"]]
     assert mp.recall_at_k(ranked, ["A1", "A1", "A1"], k=1) == 1 / 3
     assert mp.recall_at_k(ranked, ["A1", "A1", "A1"], k=2) == 2 / 3
+
+
+def test_metrics_go_to_mlflow_without_empty_values():
+    pytest.importorskip("sentence_transformers")  # needs torch: runs locally, skipped in CI
+    import train_matcher as tm
+
+    class FakeMlflow:
+        def __init__(self):
+            self.metrics = {}
+
+        def log_metrics(self, values):
+            self.metrics.update(values)
+
+    fake = FakeMlflow()
+    tm.log_results(fake, {"val_recall_at_10": 0.96, "train_pairs": 1900, "final_epoch_loss": None})
+    assert fake.metrics == {"val_recall_at_10": 0.96, "train_pairs": 1900.0}
