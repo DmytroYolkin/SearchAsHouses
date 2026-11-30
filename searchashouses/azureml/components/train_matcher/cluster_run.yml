@@ -1,0 +1,39 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Sample run of train_matcher on the cluster (#22), from the registered data assets:
+#   validate_alerts -> build_pairs -> train_matcher (2,000 pairs).
+# The full run comes with the training pipeline (#30).
+# Run from searchashouses/:  az ml job create -f azureml/components/train_matcher/cluster_run.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h) for about 10-15 minutes (~$0.05).
+type: pipeline
+display_name: train_matcher sample run
+experiment_name: train-matcher
+description: validate_alerts:1 -> build_pairs:1 -> train_matcher on a 2,000-pair sample.
+settings:
+  default_compute: azureml:cpu-cluster
+
+jobs:
+  validate:
+    type: command
+    component: azureml:validate_alerts:1
+    inputs:
+      alerts:
+        type: uri_folder
+        path: azureml:safetygate_alerts:1
+
+  pairs:
+    type: command
+    component: azureml:build_pairs:1
+    inputs:
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      listings:
+        type: uri_folder
+        path: azureml:abo_listings:1
+
+  matcher:
+    type: command
+    component: ./component.yml
+    inputs:
+      pairs: ${{parent.jobs.pairs.outputs.train}}
+      max_pairs: 2000
+    limits:
+      timeout: 1800  # a sample run must end in < 10 min; stop after 30 min whatever happens

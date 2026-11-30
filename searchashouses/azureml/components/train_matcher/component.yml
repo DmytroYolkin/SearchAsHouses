@@ -1,0 +1,58 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+# Issue #22 (code from #21). The full run comes with the training pipeline (#30).
+type: command
+name: train_matcher
+display_name: Train matcher
+version: "1"
+description: >-
+  Fine-tunes a multilingual sentence encoder so that a listing and the alert about the same product
+  get close vectors (MultipleNegativesRankingLoss with hard negatives). Logs the train loss and the
+  validation recall@10 to MLflow.
+
+inputs:
+  pairs:
+    type: uri_folder
+    description: train output of build_pairs (pairs.jsonl with anchor, positive, negative, alert_id)
+  epochs:
+    type: integer
+    default: 1
+  batch_size:
+    type: integer
+    default: 32
+  lr:
+    type: number
+    default: 0.00005
+  unfreeze_layers:
+    type: integer
+    default: 4
+    description: Top encoder layers that learn (of 12); the rest stays frozen
+  max_pairs:
+    type: integer
+    default: 0
+    description: 0 = all pairs; a smaller number trains on a seeded sample
+  val_share:
+    type: number
+    default: 0.05
+    description: Share of the alerts held out to measure recall@10
+  seed:
+    type: integer
+    default: 42
+
+outputs:
+  model:
+    type: uri_folder
+    description: SentenceTransformer folder + matcher_config.json + metrics.json
+
+code: ./src
+environment: azureml:train-cpu:1
+command: >-
+  python train_matcher.py
+  --pairs ${{inputs.pairs}}
+  --epochs ${{inputs.epochs}}
+  --batch-size ${{inputs.batch_size}}
+  --lr ${{inputs.lr}}
+  --unfreeze-layers ${{inputs.unfreeze_layers}}
+  --max-pairs ${{inputs.max_pairs}}
+  --val-share ${{inputs.val_share}}
+  --seed ${{inputs.seed}}
+  --output ${{outputs.model}}
