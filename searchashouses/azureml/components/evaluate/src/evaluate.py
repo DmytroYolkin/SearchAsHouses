@@ -1,0 +1,189 @@
+"""evaluate (#28): scores the trained models and the baselines on the test split.
+
+Matching (the test pairs of build_pairs: alert views + normal ABO listings):
+    matcher + FAISS index, BM25 and barcode/brand match -> recall@10 (overall, per group and per
+    language), verdict threshold, precision, false flags per 1,000, language gap.
+Risk types (the test alerts of the documents): hazard classifier vs TF-IDF + LR -> macro-F1,
+    the gap and its bootstrap 95% interval.
+Deploy flag: true without a production bundle, else only with a higher matcher recall@10 and no
+    lower precision (metrics.deploy_flag).
+
+Outputs (report folder): metrics.json (everything) and deploy.json (flag, verdict threshold).
+Inside Azure ML every number also goes to MLflow.
+"""
+
+import argparse
+import json
+import os
+import random
+from pathlib import Path
+
+import baselines as bl
+import metrics as m
+
+VAL_SHARE, SEED = 0.15, 42  # the same validation rule as train_hazard, for the TF-IDF thresholds
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    with path.open(encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def to_rows(test_pairs: list[dict], results: list[list[tuple]]) -> list[dict]:
+    """Scored rows for metrics.py: group = <language>-<view> for matches, 'listing' otherwise."""
+    rows = []
+    for pair, found in zip(test_pairs, results):
+        lang = pair.get("lang", "en")
+        rows.append({"alert_id": pair["alert_id"] if pair["label"] else None, "lang": lang,
+                     "group": f"{lang}-{pair['view']}" if pair["label"] else "listing",
+                     "results": found})
+    return rows
+
+
+def retrieval_metrics(rows: list[dict], prefix: str) -> dict:
+    """All matching metrics of one method, as flat MLflow-ready names."""
+    out = {f"{prefix}_recall_at_10": m.recall_at_k(rows)}
+    for group, value in m.recall_by_group(rows).items():
+        out[f"{prefix}_recall_at_10_{group}"] = value
+    by_language = m.recall_by_group([{**r, "group": r["lang"]} for r in rows if r["alert_id"]])
+    out[f"{prefix}_language_gap"] = m.language_gap(by_language)
+    threshold, caught = m.verdict_threshold(rows)
+    out[f"{prefix}_verdict_threshold"] = threshold
+    out[f"{prefix}_caught_at_threshold"] = caught
+    if threshold is not None:
+        out[f"{prefix}_precision"] = m.precision_at(rows, threshold)
+        out[f"{prefix}_false_flags_per_1000"] = m.false_flags_per_1000(rows, threshold)
+    return out
+
+
+def encode_labels(risk_types: list[str], labels: list[str], label_map: dict) -> list[int]:
+    """0/1 per label with the hazard model's own map (unknown risk types -> the 'other' label)."""
+    other = next((label for label in labels if "other" in label.lower()), None)
+    wanted = {label_map.get(risk, other) for risk in risk_types}
+    return [1 if label in wanted else 0 for label in labels]
+
+
+def matcher_results(matcher_dir: Path, index_dir: Path, queries: list[str], k: int = 10):
+    """Top k (alert_id, cosine) per query from the matcher and the FAISS index."""
+    import faiss
+    import numpy as np
+    from sentence_transformers import SentenceTransformer
+
+    model = SentenceTransformer(str(matcher_dir), device="cpu")
+    index = faiss.read_index(str(index_dir / "alerts.faiss"))
+    references = read_jsonl(index_dir / "alerts.jsonl")
+    vectors = np.asarray(model.encode(queries, batch_size=64, normalize_embeddings=True),
+                         dtype="float32")
+    scores, rows = index.search(vectors, k)
+    return [[(references[r]["alert_id"], float(s)) for r, s in zip(row, score) if r >= 0]
+            for row, score in zip(rows, scores)]
+
+
+def hazard_probs(hazard_dir: Path, texts: list[str]) -> tuple[list, dict]:
+    """Probabilities of the hazard classifier (encoder + mean pooling + linear head + sigmoid)."""
+    import torch
+    from transformers import AutoModel, AutoTokenizer
+
+    config = json.loads((hazard_dir / "hazard_config.json").read_text(encoding="utf-8"))
+    tokenizer = AutoTokenizer.from_pretrained(str(hazard_dir / "encoder"))
+    encoder = AutoModel.from_pretrained(str(hazard_dir / "encoder")).eval()
+    head = torch.nn.Linear(encoder.config.hidden_size, len(config["labels"]))
+    head.load_state_dict(torch.load(hazard_dir / "head.pt"))
+    probs = []
+    with torch.no_grad():
+        for start in range(0, len(texts), 64):
+            enc = tokenizer(texts[start:start + 64], padding=True, truncation=True,
+                            max_length=config["max_length"], return_tensors="pt")
+            tokens = encoder(**enc).last_hidden_state
+            mask = enc["attention_mask"].unsqueeze(-1).float()
+            pooled = (tokens * mask).sum(1) / mask.sum(1).clamp(min=1.0)
+            probs += torch.sigmoid(head(pooled)).tolist()
+    return probs, config
+
+
+def hazard_metrics(documents: list[dict], hazard_dir: Path) -> dict:
+    """Hazard classifier vs TF-IDF + LR on the test alerts (macro-F1, gap, bootstrap interval)."""
+    train = [d for d in documents if d["split"] == "train"]
+    test = [d for d in documents if d["split"] == "test"]
+    model_probs, config = hazard_probs(hazard_dir, [d["text"] for d in test])
+    labels, label_map = config["labels"], config["label_map"]
+    y_test = [encode_labels(d["risk_types"], labels, label_map) for d in test]
+
+    # TF-IDF + LR gets the same treatment as the hazard model: thresholds from a random 15%.
+    shuffled = list(train)
+    random.Random(SEED).shuffle(shuffled)
+    n_val = round(len(shuffled) * VAL_SHARE)
+    fit, val = shuffled[n_val:], shuffled[:n_val]
+    y_fit = [encode_labels(d["risk_types"], labels, label_map) for d in fit]
+    y_val = [encode_labels(d["risk_types"], labels, label_map) for d in val]
+    both = bl.tfidf_lr([d["text"] for d in fit], y_fit, [d["text"] for d in val + test])
+    base_val, base_test = both[:len(val)], both[len(val):]
+    base_thresholds = m.tune_thresholds(base_val, y_val)
+    model_thresholds = [config["thresholds"][label] for label in labels]
+
+    def model_f1(idx):
+        return m.macro_f1([model_probs[i] for i in idx], [y_test[i] for i in idx],
+                          model_thresholds)
+
+    def base_f1(idx):
+        return m.macro_f1([base_test[i] for i in idx], [y_test[i] for i in idx],
+                          base_thresholds)
+
+    everything = list(range(len(test)))
+    gap = m.bootstrap_gap(model_f1, base_f1, len(test))
+    return {"hazard_macro_f1": model_f1(everything), "tfidf_macro_f1": base_f1(everything),
+            "hazard_gap_points": 100 * (model_f1(everything) - base_f1(everything)),
+            "hazard_gap_low_points": 100 * gap["low"], "hazard_gap_high_points": 100 * gap["high"],
+            "hazard_test_alerts": len(test)}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--matcher", required=True, help="train_matcher model folder")
+    parser.add_argument("--index", required=True, help="build_index output folder")
+    parser.add_argument("--hazard", required=True, help="train_hazard model folder")
+    parser.add_argument("--test", required=True, help="build_pairs test folder (pairs.jsonl)")
+    parser.add_argument("--documents", required=True, help="build_pairs documents folder")
+    parser.add_argument("--alerts", required=True, help="validate_alerts output (alerts.jsonl)")
+    parser.add_argument("--production", default=None, help="metrics.json folder of production")
+    parser.add_argument("--report", required=True, help="output folder")
+    args = parser.parse_args()
+
+    test_pairs = read_jsonl(Path(args.test) / "pairs.jsonl")
+    documents = read_jsonl(Path(args.documents) / "alerts.jsonl")
+    alerts = read_jsonl(Path(args.alerts) / "alerts.jsonl")
+    queries = [p["query"] for p in test_pairs]
+
+    report = {}
+    matcher = to_rows(test_pairs, matcher_results(Path(args.matcher), Path(args.index), queries))
+    report.update(retrieval_metrics(matcher, "matcher"))
+    report.update(retrieval_metrics(to_rows(test_pairs, bl.bm25_rank(queries, documents)), "bm25"))
+    codes = [[(a, 1.0) for a in found] for found in bl.code_match(queries, alerts)]
+    report.update(retrieval_metrics(to_rows(test_pairs, codes), "code"))
+    report.update(hazard_metrics(documents, Path(args.hazard)))
+
+    production = None
+    if args.production and (Path(args.production) / "metrics.json").exists():
+        production = json.loads((Path(args.production) / "metrics.json").read_text())
+    candidate = {"recall_at_10": report["matcher_recall_at_10"],
+                 "precision": report.get("matcher_precision")}
+    previous = production and {"recall_at_10": production["matcher_recall_at_10"],
+                               "precision": production.get("matcher_precision")}
+    deploy = m.deploy_flag(candidate, previous)
+    report["deploy_flag"] = int(deploy)
+
+    out = Path(args.report)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (out / "deploy.json").write_text(json.dumps(
+        {"deploy": deploy, "verdict_threshold": report["matcher_verdict_threshold"],
+         "production_found": production is not None}, indent=2), encoding="utf-8")
+    if os.environ.get("MLFLOW_TRACKING_URI"):  # set by Azure ML inside a job
+        import mlflow
+
+        mlflow.log_metrics({k: float(v) for k, v in report.items() if v is not None})
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
