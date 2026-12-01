@@ -80,3 +80,29 @@ def test_deploy_flag():
     assert m.deploy_flag(candidate, {"recall_at_10": 0.80, "precision": 0.75}) is True
     assert m.deploy_flag(candidate, {"recall_at_10": 0.85, "precision": 0.70}) is False  # no gain
     assert m.deploy_flag(candidate, {"recall_at_10": 0.80, "precision": 0.80}) is False  # loses
+
+
+def test_tune_thresholds_like_train_hazard():
+    probs = [[0.35, 0.9]] * 5 + [[0.1, 0.8]] * 5
+    targets = [[1, 1]] * 5 + [[0, 1]] * 5  # label 0 needs a low threshold; label 1 is always yes
+    thresholds = m.tune_thresholds(probs, targets)
+    assert 0.1 < thresholds[0] <= 0.35 and thresholds[1] == 0.5  # tie: nearest 0.5 wins
+    assert m.tune_thresholds([[0.9]] * 4, [[1]] * 4) == [0.5]  # < 5 positives: default
+
+
+def test_evaluate_rows_groups_and_retrieval_metrics():
+    import evaluate as ev  # standard library at import time; models load only in main()
+
+    pairs = [{"query": "q1", "alert_id": "A1", "label": 1, "view": "title"},
+             {"query": "q2", "alert_id": "A2", "label": 1, "view": "title", "lang": "nl"},
+             {"query": "n1", "alert_id": None, "label": 0, "view": "listing"}]
+    results = [[("A1", 0.9)], [("A9", 0.7), ("A2", 0.6)], [("A5", 0.65)]]
+    rows = ev.to_rows(pairs, results)
+    assert [r["group"] for r in rows] == ["en-title", "nl-title", "listing"]
+    report = ev.retrieval_metrics(rows, "matcher")
+    assert report["matcher_recall_at_10"] == 1.0
+    assert report["matcher_language_gap"] == 0.0  # en and nl both found
+    assert report["matcher_verdict_threshold"] == 0.6  # 80% of 2 matches = both -> lowest hit
+    assert report["matcher_false_flags_per_1000"] == 1000.0  # the normal listing (0.65) flagged
+    assert ev.encode_labels(["Chemical", "Unknown risk"], ["Chemical", "Health risk / other"],
+                            {"Chemical": "Chemical"}) == [1, 1]

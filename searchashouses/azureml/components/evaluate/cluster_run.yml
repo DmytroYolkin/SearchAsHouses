@@ -1,0 +1,65 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Cluster run of evaluate (#28) on the sample matcher (2,000 pairs) and the hazard model:
+#   validate_alerts -> build_pairs -> train_matcher (sample) + train_hazard -> build_index -> evaluate.
+# Unchanged steps are reused from the #25 and #22 runs. The full pipeline is #30.
+# Run from searchashouses/:  az ml job create -f azureml/components/evaluate/cluster_run.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), about 15 min with reuse (~$0.05), < 1 h without.
+type: pipeline
+display_name: evaluate sample run
+experiment_name: evaluate
+description: First evaluate run with all target and baseline metrics in MLflow.
+settings:
+  default_compute: azureml:cpu-cluster
+
+jobs:
+  validate:
+    type: command
+    component: azureml:validate_alerts:1
+    inputs:
+      alerts:
+        type: uri_folder
+        path: azureml:safetygate_alerts:1
+
+  pairs:
+    type: command
+    component: azureml:build_pairs:1
+    inputs:
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      listings:
+        type: uri_folder
+        path: azureml:abo_listings:1
+
+  matcher:
+    type: command
+    component: azureml:train_matcher:1
+    inputs:
+      pairs: ${{parent.jobs.pairs.outputs.train}}
+      max_pairs: 2000
+
+  hazard:
+    type: command
+    component: azureml:train_hazard:1
+    inputs:
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+    limits:
+      timeout: 14400
+
+  index:
+    type: command
+    component: ../build_index/component.yml
+    inputs:
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+
+  evaluate:
+    type: command
+    component: ./component.yml
+    inputs:
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      index: ${{parent.jobs.index.outputs.index}}
+      hazard: ${{parent.jobs.hazard.outputs.model}}
+      test: ${{parent.jobs.pairs.outputs.test}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+    limits:
+      timeout: 3600

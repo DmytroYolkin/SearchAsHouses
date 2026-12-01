@@ -36,4 +36,19 @@ Every scored test listing is a row: the right `alert_id` (None for a normal list
 
 First real numbers (BM25 on the English test views, #27): recall@10 0.937, verdict threshold catches 80.1%, precision 0.732, **85 false flags per 1,000** normal listings (target <= 20).
 
-Register (after #28): `az ml component create -f azureml/components/evaluate/component.yml` (commands run from `searchashouses/`).
+## The component (`src/evaluate.py`, `component.yml`, #28)
+- **Inputs:**
+  - `matcher`, `index`, `hazard`: model outputs
+  - `test`, `documents`: build_pairs outputs
+  - `alerts`: validated alerts
+  - `production`: optional `metrics.json` folder of the production bundle
+- **Matching:** the matcher with the FAISS index, BM25 and the barcode/brand match each score the test pairs. For each one: `<method>_recall_at_10` (overall, per `<language>-<view>` group), `_language_gap`, `_verdict_threshold`, `_caught_at_threshold`, `_precision`, `_false_flags_per_1000`.
+- **Risk types:**
+  - the hazard model (encoder + mean pooling + head, loaded from its folder) against TF-IDF + LR on the test alerts
+  - TF-IDF + LR gets thresholds from a random 15% validation part, as train_hazard does
+  - output: `hazard_macro_f1`, `tfidf_macro_f1`, `hazard_gap_points` and its 95% bootstrap interval
+- **Deploy flag:** `metrics.deploy_flag` on the matcher's recall@10 and precision (true without production).
+- **Output `report`:** `metrics.json` (everything) and `deploy.json` (`deploy`, `verdict_threshold`, `production_found`). Inside Azure ML every number also goes to MLflow.
+- `cluster_run.yml`: validate -> pairs -> matcher (2,000-pair sample) + hazard -> build_index -> evaluate. Unchanged steps are reused.
+
+Register: `az ml component create -f azureml/components/evaluate/component.yml` (commands run from `searchashouses/`).

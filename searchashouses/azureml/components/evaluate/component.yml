@@ -1,0 +1,52 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+# Issue #28 (metrics from #27, baselines from #26). Runs in the training pipeline (#30).
+type: command
+name: evaluate
+display_name: Evaluate and set the deploy flag
+version: "1"
+description: >-
+  Scores the matcher (with the FAISS index), the hazard classifier and the baselines (BM25,
+  barcode/brand match, TF-IDF + LR) on the test split, logs every target metric to MLflow and writes
+  the verdict threshold and the deploy flag.
+
+inputs:
+  matcher:
+    type: uri_folder
+    description: model output of train_matcher
+  index:
+    type: uri_folder
+    description: index output of build_index
+  hazard:
+    type: uri_folder
+    description: model output of train_hazard
+  test:
+    type: uri_folder
+    description: test output of build_pairs (pairs.jsonl)
+  documents:
+    type: uri_folder
+    description: documents output of build_pairs (alert texts, split, risk types)
+  alerts:
+    type: mltable
+    description: validated alerts of validate_alerts (barcodes, brand, model for the code baseline)
+  production:
+    type: uri_folder
+    optional: true
+    description: metrics.json of the production bundle (none yet -> deploy flag true)
+
+outputs:
+  report:
+    type: uri_folder
+    description: metrics.json (all metrics) and deploy.json (deploy flag, verdict threshold)
+
+code: ./src
+environment: azureml:train-cpu:1
+command: >-
+  python evaluate.py
+  --matcher ${{inputs.matcher}}
+  --index ${{inputs.index}}
+  --hazard ${{inputs.hazard}}
+  --test ${{inputs.test}}
+  --documents ${{inputs.documents}}
+  --alerts ${{inputs.alerts}}
+  $[[--production ${{inputs.production}}]]
+  --report ${{outputs.report}}

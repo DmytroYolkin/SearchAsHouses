@@ -103,6 +103,25 @@ def macro_f1(probs: list[list[float]], targets: list[list[int]], thresholds: lis
     return sum(scores) / len(scores)
 
 
+def tune_thresholds(probs: list[list[float]], targets: list[list[int]]) -> list[float]:
+    """Per label, the threshold on 0.05 ... 0.95 with the best F1 on validation rows.
+
+    The same rule as train_hazard (#24), so a baseline gets the same treatment as the model:
+    a tie goes to the threshold nearest 0.5, and with fewer than 5 positives 0.5 is kept.
+    """
+    grid = [round(0.05 * i, 2) for i in range(1, 20)]
+    thresholds = []
+    for j in range(len(targets[0])):
+        column = [[p[j]] for p in probs]
+        truth = [[t[j]] for t in targets]
+        if sum(t[0] for t in truth) < 5:
+            thresholds.append(0.5)
+            continue
+        thresholds.append(max(grid, key=lambda th: (macro_f1(column, truth, [th]),
+                                                    -abs(th - 0.5))))
+    return thresholds
+
+
 def bootstrap_gap(score_a, score_b, n_rows: int, rounds: int = 1000, seed: int = 0) -> dict:
     """95% interval of score_a(rows) - score_b(rows) over resampled rows.
 
