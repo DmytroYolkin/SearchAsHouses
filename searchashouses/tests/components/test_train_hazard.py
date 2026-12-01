@@ -96,3 +96,12 @@ def test_results_go_to_mlflow_with_safe_names():
                             "f1_health_risk_other": 0.5, "threshold_chemical": 0.3,
                             "threshold_health_risk_other": 0.5}
     assert fake.files == {"hazard_config.json": config}
+
+
+def test_no_mlflow_outside_azure_ml(monkeypatch):
+    """#119: without MLFLOW_TRACKING_URI (a laptop run) nothing is logged, even with mlflow."""
+    pytest.importorskip("torch")
+    import train_hazard as th
+
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    assert th.mlflow_or_none() is None

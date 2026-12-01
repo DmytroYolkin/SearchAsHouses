@@ -19,6 +19,7 @@ train loss (every LOG_EVERY batches and per epoch) and the metrics also go to ML
 
 import argparse
 import json
+import os
 import random
 import time
 from pathlib import Path
@@ -61,10 +62,14 @@ def val_recall(model, val_pairs: list[dict], all_pairs: list[dict], k: int = 10)
 
 
 def mlflow_or_none():
-    """The mlflow module when it is installed (always in train-cpu), else None (local runs).
+    """The mlflow module inside an Azure ML job, else None (local runs log nothing).
 
-    In an Azure ML job the tracking URI is already set, so mlflow.log_* writes to the job's run.
+    Azure ML sets MLFLOW_TRACKING_URI in every job, so mlflow.log_* writes to the job's run.
+    On a laptop the variable is not set; MLflow would then fall back to a local SQLite store
+    that mlflow-skinny cannot use and crash (#119).
     """
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
+        return None
     try:
         import mlflow
     except ImportError:
