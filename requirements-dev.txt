@@ -4,3 +4,5 @@ pytest==9.2.0
 # Needed by the TF-IDF + LR baseline test (#26); the same version as in the train-cpu image,
 # which gets scikit-learn through sentence-transformers.
 scikit-learn==1.9.1
+# Needed by the build_index test (#23); the same version as in the train-cpu image.
+faiss-cpu==1.16.0
