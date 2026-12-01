@@ -1,0 +1,30 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+# Issue #23. Runs in the training pipeline after train_matcher (#30).
+type: command
+name: build_index
+display_name: Build FAISS index
+version: "1"
+description: >-
+  Embeds every alert text with the trained matcher and saves an exact FAISS index (inner product on
+  normalized vectors = cosine) plus a row -> alert reference file, as a versioned output.
+
+inputs:
+  matcher:
+    type: uri_folder
+    description: model output of train_matcher
+  documents:
+    type: uri_folder
+    description: documents output of build_pairs (alerts.jsonl with alert_id and text)
+
+outputs:
+  index:
+    type: uri_folder
+    description: alerts.faiss, alerts.jsonl (row -> alert_id, category, risk_types, date), index_config.json
+
+code: ./src
+environment: azureml:train-cpu:1
+command: >-
+  python build_index.py
+  --matcher ${{inputs.matcher}}
+  --documents ${{inputs.documents}}
+  --index ${{outputs.index}}
