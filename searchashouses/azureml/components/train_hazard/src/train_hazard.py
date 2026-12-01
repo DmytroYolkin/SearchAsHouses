@@ -16,6 +16,7 @@ settings, the loss per epoch, F1 per label, macro-F1 and the thresholds also go 
 
 import argparse
 import json
+import os
 import random
 import re
 import time
@@ -79,10 +80,14 @@ def predict(model, tokenizer, texts: list[str], max_length: int, batch_size: int
 
 
 def mlflow_or_none():
-    """The mlflow module when it is installed (always in train-cpu), else None (local runs).
+    """The mlflow module inside an Azure ML job, else None (local runs log nothing).
 
-    In an Azure ML job the tracking URI is already set, so mlflow.log_* writes to the job's run.
+    Azure ML sets MLFLOW_TRACKING_URI in every job, so mlflow.log_* writes to the job's run.
+    On a laptop the variable is not set; MLflow would then fall back to a local SQLite store
+    that mlflow-skinny cannot use and crash (#119).
     """
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
+        return None
     try:
         import mlflow
     except ImportError:
