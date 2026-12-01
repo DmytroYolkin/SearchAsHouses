@@ -1,0 +1,82 @@
+"""Unit tests for the evaluate metrics and the deploy flag (#27): one test per metric."""
+
+import sys
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
+sys.path.insert(0, str(PROJECT / "azureml" / "components" / "evaluate" / "src"))
+import metrics as m  # noqa: E402
+
+
+def row(alert_id, group, *results):
+    return {"alert_id": alert_id, "group": group, "results": list(results)}
+
+
+# 4 positive listings (right alert found with score 0.9, 0.8, 0.6; one not found) + 4 normal ones.
+ROWS = [
+    row("A1", "en", ("A1", 0.9), ("A2", 0.5)),
+    row("A2", "en", ("A9", 0.85), ("A2", 0.8)),  # right alert second
+    row("A3", "nl", ("A3", 0.6), ("A1", 0.4)),
+    row("A4", "nl", ("A7", 0.7), ("A8", 0.65)),  # right alert missing
+    row(None, "listing", ("A5", 0.75)),
+    row(None, "listing", ("A6", 0.55)),
+    row(None, "listing", ("A1", 0.3)),
+    row(None, "listing"),  # no candidates at all
+]
+
+
+def test_recall_at_k_overall_and_per_group():
+    assert m.recall_at_k(ROWS) == 3 / 4
+    assert m.recall_at_k(ROWS, k=1) == 2 / 4  # A2 is only second
+    assert m.recall_by_group(ROWS) == {"en": 1.0, "nl": 0.5}  # normal listings have no group
+    assert m.recall_at_k([r for r in ROWS if not r["alert_id"]]) is None
+
+
+def test_verdict_threshold_is_the_highest_score_that_reaches_the_target():
+    # Right-alert scores 0.9, 0.8, 0.6 of 4 matches. Target 50% -> 2 matches -> threshold 0.8.
+    assert m.verdict_threshold(ROWS, target=0.5) == (0.8, 0.5)
+    # Target 80% -> 4 matches needed, only 3 can be found -> lowest hit 0.6, catches 75%.
+    assert m.verdict_threshold(ROWS, target=0.8) == (0.6, 0.75)
+    assert m.verdict_threshold([r for r in ROWS if not r["alert_id"]]) == (None, 0.0)
+
+
+def test_precision_at_the_threshold():
+    # At 0.8 only the A1 row (top 0.9) and the A2 row (top 0.85) are flagged; both show their
+    # right alert with a score >= 0.8 -> 2 of 2 correct.
+    assert m.precision_at(ROWS, 0.8) == 1.0
+    # At 0.6 flagged: A1, A2, A3 (right), A4 (wrong alerts), normal 0.75 -> 3 of 5 correct.
+    assert m.precision_at(ROWS, 0.6) == 3 / 5
+    assert m.precision_at(ROWS, 0.99) is None  # nothing flagged
+
+
+def test_false_flags_per_1000_normal_listings():
+    assert m.false_flags_per_1000(ROWS, 0.6) == 250.0  # 1 of 4 normal listings flagged
+    assert m.false_flags_per_1000(ROWS, 0.5) == 500.0
+    assert m.false_flags_per_1000(ROWS, 0.8) == 0.0
+
+
+def test_language_gap_in_points():
+    assert round(m.language_gap({"en": 0.91, "nl": 0.84, "fr": 0.86}), 6) == 7.0
+    assert m.language_gap({"en": 0.9}) is None  # one language: no gap yet
+
+
+def test_macro_f1_counts_every_label_equally():
+    probs = [[0.9, 0.2], [0.8, 0.1], [0.1, 0.7], [0.2, 0.1]]
+    targets = [[1, 0], [1, 0], [0, 1], [0, 1]]
+    # Label 0 perfect (F1 1.0); label 1: 1 of 2 found, no false positive -> F1 2/3.
+    assert round(m.macro_f1(probs, targets, [0.5, 0.5]), 6) == round((1 + 2 / 3) / 2, 6)
+
+
+def test_bootstrap_gap_shows_a_clear_difference():
+    a, b = [1.0] * 50, [0.0] * 50
+    gap = m.bootstrap_gap(lambda idx: sum(a[i] for i in idx) / len(idx),
+                          lambda idx: sum(b[i] for i in idx) / len(idx), n_rows=50, rounds=200)
+    assert gap == {"low": 1.0, "median": 1.0, "high": 1.0}
+
+
+def test_deploy_flag():
+    candidate = {"recall_at_10": 0.85, "precision": 0.75}
+    assert m.deploy_flag(candidate, None) is True  # no production bundle yet
+    assert m.deploy_flag(candidate, {"recall_at_10": 0.80, "precision": 0.75}) is True
+    assert m.deploy_flag(candidate, {"recall_at_10": 0.85, "precision": 0.70}) is False  # no gain
+    assert m.deploy_flag(candidate, {"recall_at_10": 0.80, "precision": 0.80}) is False  # loses
