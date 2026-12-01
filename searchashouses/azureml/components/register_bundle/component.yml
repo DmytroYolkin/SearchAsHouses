@@ -1,0 +1,48 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+# Issue #29. The last step of the training pipeline (#30).
+type: command
+name: register_bundle
+display_name: Register the bundle
+version: "1"
+description: >-
+  Puts the matcher, the FAISS index and the hazard classifier with the evaluate report in one folder
+  and registers it as the model searchashouses-bundle, tagged with the data asset versions, the git
+  commit, the deploy flag and the verdict threshold.
+
+inputs:
+  matcher:
+    type: uri_folder
+  index:
+    type: uri_folder
+  hazard:
+    type: uri_folder
+  report:
+    type: uri_folder
+    description: report output of evaluate (metrics.json, deploy.json)
+  git_commit:
+    type: string
+    description: commit of the code that trained the bundle (train.yml passes GITHUB_SHA)
+  alerts_version:
+    type: string
+    description: version of the safetygate_alerts data asset
+  listings_version:
+    type: string
+    description: version of the abo_listings data asset
+
+outputs:
+  bundle:
+    type: uri_folder
+    description: matcher/, index/, hazard/, metrics.json, deploy.json, bundle.json (manifest + tags)
+
+code: ./src
+environment: azureml:train-cpu:1
+command: >-
+  python register_bundle.py
+  --matcher ${{inputs.matcher}}
+  --index ${{inputs.index}}
+  --hazard ${{inputs.hazard}}
+  --report ${{inputs.report}}
+  --git-commit ${{inputs.git_commit}}
+  --alerts-version ${{inputs.alerts_version}}
+  --listings-version ${{inputs.listings_version}}
+  --bundle ${{outputs.bundle}}

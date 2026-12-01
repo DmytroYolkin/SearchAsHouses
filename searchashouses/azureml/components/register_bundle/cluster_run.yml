@@ -1,0 +1,82 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Cluster run of register_bundle (#29): the evaluate chain of #28 + the registration step.
+# All earlier steps are reused when nothing changed. The full pipeline is #30.
+# Run from searchashouses/ (pass the real commit):
+#   az ml job create -f azureml/components/register_bundle/cluster_run.yml --set inputs.git_commit=$(git rev-parse HEAD)
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), about 5-10 min with reuse (~$0.03).
+type: pipeline
+display_name: register_bundle sample run
+experiment_name: register-bundle
+description: validate -> pairs -> matcher (sample) + hazard -> index -> evaluate -> register_bundle.
+settings:
+  default_compute: azureml:cpu-cluster
+
+inputs:
+  git_commit: "0000000"  # replaced at submit time
+  alerts_version: "1"
+  listings_version: "1"
+
+jobs:
+  validate:
+    type: command
+    component: azureml:validate_alerts:1
+    inputs:
+      alerts:
+        type: uri_folder
+        path: azureml:safetygate_alerts:1
+
+  pairs:
+    type: command
+    component: azureml:build_pairs:1
+    inputs:
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      listings:
+        type: uri_folder
+        path: azureml:abo_listings:1
+
+  matcher:
+    type: command
+    component: azureml:train_matcher:1
+    inputs:
+      pairs: ${{parent.jobs.pairs.outputs.train}}
+      max_pairs: 2000
+
+  hazard:
+    type: command
+    component: azureml:train_hazard:1
+    inputs:
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+    limits:
+      timeout: 14400
+
+  index:
+    type: command
+    component: azureml:build_index:1
+    inputs:
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+
+  evaluate:
+    type: command
+    component: azureml:evaluate:1
+    inputs:
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      index: ${{parent.jobs.index.outputs.index}}
+      hazard: ${{parent.jobs.hazard.outputs.model}}
+      test: ${{parent.jobs.pairs.outputs.test}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+
+  register:
+    type: command
+    component: ./component.yml
+    inputs:
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      index: ${{parent.jobs.index.outputs.index}}
+      hazard: ${{parent.jobs.hazard.outputs.model}}
+      report: ${{parent.jobs.evaluate.outputs.report}}
+      git_commit: ${{parent.inputs.git_commit}}
+      alerts_version: ${{parent.inputs.alerts_version}}
+      listings_version: ${{parent.inputs.listings_version}}
+    limits:
+      timeout: 3600
