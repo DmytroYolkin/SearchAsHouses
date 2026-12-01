@@ -73,3 +73,12 @@ def test_metrics_go_to_mlflow_without_empty_values():
     fake = FakeMlflow()
     tm.log_results(fake, {"val_recall_at_10": 0.96, "train_pairs": 1900, "final_epoch_loss": None})
     assert fake.metrics == {"val_recall_at_10": 0.96, "train_pairs": 1900.0}
+
+
+def test_no_mlflow_outside_azure_ml(monkeypatch):
+    """#119: without MLFLOW_TRACKING_URI (a laptop run) nothing is logged, even with mlflow."""
+    pytest.importorskip("sentence_transformers")
+    import train_matcher as tm
+
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    assert tm.mlflow_or_none() is None

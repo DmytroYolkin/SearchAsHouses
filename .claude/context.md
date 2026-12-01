@@ -3,10 +3,12 @@ Updated in every PR that closes an issue (see .claude/rules/context-update.md). 
 
 ## Status
 - Current milestone: M2 Training pipeline & CI
-- Done: issue plan (90 issues), labels and milestones; #6 repository skeleton (PR #91); #7 CLAUDE.md, .claude/ and templates (PR #92); #8 report skeleton (PR #93); #9 workspace and cpu-cluster (PR #94); #11 check_idle.py + auto-shutdown (PR #95); #10 datastores (PR #96); #5 budget alert (PR #97); #12 training environment (PR #98); #31 ci.yml (PR #99); #4 Safety Gate source and attribution (PR #100); #13 safetygate.py (PR #101); #14 safetygate_alerts data asset (PR #102); #17 explore alerts notebook (PR #103); #18 component skeletons (PR #104); #15 ABO ingest part 1 (PR #105); #16 ABO data assets (PR #106); #1 GitHub-to-Azure login (PR #107); #2 local Kubernetes cluster (PR #108); #3 LLM for the review note (PR #109); #19 validate_alerts (PR #110); #20 build_pairs (PR #111); #24 train_hazard part 1 (PR #112); #25 train_hazard part 2 (PR #114); #26 baselines (PR #115); #21 train_matcher part 1 (PR #116); #22 train_matcher part 2 (PR #117)
-- In progress: #23 build_index (PR #118)
+- Done: issue plan (90 issues), labels and milestones; #6 repository skeleton (PR #91); #7 CLAUDE.md, .claude/ and templates (PR #92); #8 report skeleton (PR #93); #9 workspace and cpu-cluster (PR #94); #11 check_idle.py + auto-shutdown (PR #95); #10 datastores (PR #96); #5 budget alert (PR #97); #12 training environment (PR #98); #31 ci.yml (PR #99); #4 Safety Gate source and attribution (PR #100); #13 safetygate.py (PR #101); #14 safetygate_alerts data asset (PR #102); #17 explore alerts notebook (PR #103); #18 component skeletons (PR #104); #15 ABO ingest part 1 (PR #105); #16 ABO data assets (PR #106); #1 GitHub-to-Azure login (PR #107); #2 local Kubernetes cluster (PR #108); #3 LLM for the review note (PR #109); #19 validate_alerts (PR #110); #20 build_pairs (PR #111); #24 train_hazard part 1 (PR #112); #25 train_hazard part 2 (PR #114); #26 baselines (PR #115); #21 train_matcher part 1 (PR #116); #22 train_matcher part 2 (PR #117); #23 build_index (PR #118)
+- In progress: #119 fix MLflow crash in local runs (PR #120)
 - M1 Setup & data: done (all issues closed 2026-11-28)
 - Next up (status:ready):
+  - #27 [azureml] Build the evaluate component with the deploy flag (1/2)
+  - #69 [models] Build the train_reranker component (should)
   - #113 [models] Research how the hazard classifier can beat TF-IDF + LR by 5 points (background, local)
   - #33 [ci-cd] Fail CI when a component has no unit test (#20 done, see #104)
   - #36 [azureml] Build the translate_nl_fr parallel job
@@ -111,3 +113,4 @@ $90 left: budget shows EUR 0.00 spent (checked 2026-11-25; Azure cost data can l
 | 2026-11-30 | #116 | #21 | train_matcher part 1: matcher_pairs.py (loader, split, batches without duplicates, recall@k) + train_matcher.py (MiniLM, MNRL, top 4 layers); 4 unit tests; sample run saves a model (val recall@10 0.91 -> 0.96) |
 | 2026-11-30 | #117 | #22 | train_matcher component.yml + MLflow logging (train_loss every 20 batches) + cluster_run.yml; sample run 7.9 min on cpu-cluster (~$0.04, validate/pairs reused); train_matcher:1 registered |
 | 2026-12-01 | #118 | #23 | build_index: build/search/save/load (FAISS IndexFlatIP, cosine) + component.yml; unit test with a fake encoder; faiss-cpu 1.16.0 in requirements-dev.txt; local index 12,135 alerts, self_top1 0.995 |
+| 2026-12-01 | #120 | #119 | Bug fix: train_hazard and train_matcher log to MLflow only when MLFLOW_TRACKING_URI is set (Azure ML); local runs with mlflow-skinny no longer crash; 2 tests |
