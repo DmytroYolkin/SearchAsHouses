@@ -20,4 +20,20 @@ Local check on the real data (#26; 584 English test queries, 2,000 normal listin
 
 The English views copy words of the alert, so word search is very strong there. The trained matcher has to show its value on translated (#37) and hand-written (#34, #35) listings.
 
-Register (after #27): `az ml component create -f azureml/components/evaluate/component.yml` (commands run from `searchashouses/`).
+## Metrics and deploy flag (`src/metrics.py`, #27)
+Every scored test listing is a row: the right `alert_id` (None for a normal listing), a `group` (language/source) and the top-10 `results` [(alert_id, score)]. Standard library only.
+
+| Function | What |
+|---|---|
+| `recall_at_k`, `recall_by_group` | share of matches whose right alert is in the top 10, overall and per language/source |
+| `verdict_threshold` | the highest score that still catches 80% of the test matches (highest = fewest flags); if 80% is impossible, the lowest right-alert score |
+| `precision_at` | of the flagged listings (best score >= threshold), the share that shows its right alert |
+| `false_flags_per_1000` | flagged normal listings per 1,000 normal listings |
+| `language_gap` | largest minus smallest recall over the languages, in points (None with one language) |
+| `macro_f1` | hazard macro-F1 (mean F1 over the risk types) |
+| `bootstrap_gap` | 95% interval of a difference between two models on resampled test rows (is it luck?) |
+| `deploy_flag` | true without a production bundle; otherwise only with a higher recall@10 and no lower precision |
+
+First real numbers (BM25 on the English test views, #27): recall@10 0.937, verdict threshold catches 80.1%, precision 0.732, **85 false flags per 1,000** normal listings (target <= 20).
+
+Register (after #28): `az ml component create -f azureml/components/evaluate/component.yml` (commands run from `searchashouses/`).
