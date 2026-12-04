@@ -6,3 +6,6 @@ pytest==9.2.0
 scikit-learn==1.9.1
 # Needed by the build_index test (#23); the same version as in the train-cpu image.
 faiss-cpu==1.16.0
+# Needed by the service tests (#38): FastAPI and its test client.
+fastapi==0.165.0
+httpx==0.29.0
