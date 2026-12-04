@@ -29,6 +29,10 @@ concurrency:
 
 env:
   PIPELINE: searchashouses/azureml/pipelines/train_pipeline.yml
+  # For .github/scripts/azure_relogin.sh, which renews the login during long runs (#128).
+  AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
   MAX_PAIRS: ${{ inputs.matcher_max_pairs || '0' }} # a push trains on all pairs
 
 jobs:
@@ -67,7 +71,13 @@ jobs:
 
       - name: Wait for the pipeline
         run: |
+          # The Azure login lasts about 1 hour and a full run about 1.5 hours: renew every 30 min.
+          renewed=$SECONDS
           while true; do
+            if (( SECONDS - renewed >= 1800 )); then
+              bash .github/scripts/azure_relogin.sh
+              renewed=$SECONDS
+            fi
             status=$(az ml job show -n "$JOB_NAME" --query status -o tsv)
             echo "$(date -u +%H:%M) $status"
             case "$status" in
@@ -79,6 +89,7 @@ jobs:
 
       - name: Metrics table in the run summary
         run: |
+          bash .github/scripts/azure_relogin.sh
           evaluate=$(az ml job list --parent-job-name "$JOB_NAME" \
             --query "[?display_name=='evaluate'].name | [0]" -o tsv)
           az ml job download -n "$evaluate" --output-name report --download-path out --only-show-errors
@@ -105,4 +116,6 @@ jobs:
 
       - name: Cancel the Azure job if this run was cancelled
         if: cancelled() && env.JOB_NAME != ''
-        run: az ml job cancel -n "$JOB_NAME" --only-show-errors
+        run: |
+          bash .github/scripts/azure_relogin.sh
+          az ml job cancel -n "$JOB_NAME" --only-show-errors
