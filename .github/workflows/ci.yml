@@ -45,4 +45,7 @@ jobs:
             searchashouses/azureml/setup/requirements.txt
       # The setup scripts' packages are installed too, so tests/setup really runs instead of skipping.
       - run: pip install -r requirements-dev.txt -r searchashouses/azureml/setup/requirements.txt
+      # Every component with a component.yml needs tests/components/test_<name>.py (#33).
+      - name: Every component has a unit test
+        run: python .github/scripts/check_component_tests.py
       - run: pytest
