@@ -1,0 +1,108 @@
+# Train (issue #32): registers the components and runs the training pipeline in Azure ML.
+# Starts by hand (workflow_dispatch) or on a push to main that changes components, pipelines or
+# environments. Logs in with OIDC (#1): no stored password; the environment "azure-ml" can only
+# be used from main. The repo is public: steps print job names, statuses and metrics only
+# (the subscription ID is a secret, so GitHub masks it if an error message shows it).
+name: Train
+
+on:
+  workflow_dispatch:
+    inputs:
+      matcher_max_pairs:
+        description: "Matcher training pairs (0 = all; 2000 = a cheap test run)"
+        default: "2000"
+  push:
+    branches: [main]
+    paths:
+      - "searchashouses/azureml/components/**"
+      - "searchashouses/azureml/pipelines/**"
+      - "searchashouses/azureml/environments/**"
+
+permissions:
+  contents: read
+  id-token: write # for the OIDC login
+
+# One training run at a time; a newer run cancels the older one (its Azure job too, see below).
+concurrency:
+  group: train
+  cancel-in-progress: true
+
+env:
+  PIPELINE: searchashouses/azureml/pipelines/train_pipeline.yml
+  MAX_PAIRS: ${{ inputs.matcher_max_pairs || '0' }} # a push trains on all pairs
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    environment: azure-ml
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Azure ML CLI and defaults
+        run: |
+          az extension add --name ml --yes --only-show-errors
+          az configure --defaults group=rg-searchashouses workspace=mlw-searchashouses
+
+      - name: Register the components (version = short commit)
+        run: |
+          version=$(git rev-parse --short HEAD)
+          for spec in searchashouses/azureml/components/*/component.yml; do
+            az ml component create -f "$spec" --set version="$version" \
+              --query "{name:name, version:version}" -o tsv --only-show-errors
+          done
+
+      - name: Submit the training pipeline
+        run: |
+          job=$(az ml job create -f "$PIPELINE" --query name -o tsv --only-show-errors \
+            --set inputs.git_commit="$GITHUB_SHA" inputs.matcher_max_pairs="$MAX_PAIRS")
+          echo "JOB_NAME=$job" >> "$GITHUB_ENV"
+          echo "Submitted $job (matcher_max_pairs=$MAX_PAIRS)"
+
+      - name: Wait for the pipeline
+        run: |
+          while true; do
+            status=$(az ml job show -n "$JOB_NAME" --query status -o tsv)
+            echo "$(date -u +%H:%M) $status"
+            case "$status" in
+              Completed) break ;;
+              Failed|Canceled|NotResponding) echo "::error::pipeline $JOB_NAME ended as $status"; exit 1 ;;
+            esac
+            sleep 60
+          done
+
+      - name: Metrics table in the run summary
+        run: |
+          evaluate=$(az ml job list --parent-job-name "$JOB_NAME" \
+            --query "[?display_name=='evaluate'].name | [0]" -o tsv)
+          az ml job download -n "$evaluate" --output-name report --download-path out --only-show-errors
+          bundle=$(az ml model list -n searchashouses-bundle \
+            --query "[?tags.git_commit=='$GITHUB_SHA'].version | [0]" -o tsv)
+          python3 - "$bundle" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import glob, json, os, sys
+          report = json.load(open(glob.glob("out/**/metrics.json", recursive=True)[0]))
+          def show(key):
+              value = report.get(key)
+              return "n/a" if value is None else f"{value:.3f}"
+          print(f"## Training run {os.environ['JOB_NAME']}")
+          print(f"searchashouses-bundle version **{sys.argv[1]}**, commit `{os.environ['GITHUB_SHA'][:7]}`, "
+                f"matcher pairs {os.environ['MAX_PAIRS']} (0 = all), deploy flag **{report['deploy_flag']}**\n")
+          print("| Method | recall@10 | precision | false flags / 1,000 |")
+          print("|---|---|---|---|")
+          for method in ("matcher", "bm25", "code"):
+              print(f"| {method} | {show(method + '_recall_at_10')} | {show(method + '_precision')} "
+                    f"| {show(method + '_false_flags_per_1000')} |")
+          print(f"\nHazard macro-F1 {show('hazard_macro_f1')} vs TF-IDF + LR {show('tfidf_macro_f1')} "
+                f"(gap {show('hazard_gap_points')} points, 95% interval {show('hazard_gap_low_points')} "
+                f"to {show('hazard_gap_high_points')})")
+          EOF
+
+      - name: Cancel the Azure job if this run was cancelled
+        if: cancelled() && env.JOB_NAME != ''
+        run: az ml job cancel -n "$JOB_NAME" --only-show-errors
