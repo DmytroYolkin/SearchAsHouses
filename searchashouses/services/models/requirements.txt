@@ -1,0 +1,8 @@
+# Runtime packages of the models service (#38); the same model versions as the train-cpu environment.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+transformers==5.24.1
+sentence-transformers==6.3.0
+faiss-cpu==1.16.0
+fastapi==0.165.0
+uvicorn==0.54.0
