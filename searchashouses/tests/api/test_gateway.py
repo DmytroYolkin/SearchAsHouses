@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
 sys.path.insert(0, str(PROJECT / "services" / "gateway"))
-from gateway.db import Store, screenings  # noqa: E402
+from gateway.db import Store, officer_decisions, screenings  # noqa: E402
 from gateway.main import create_app  # noqa: E402
 
 LISTING = json.loads((PROJECT / "data" / "samples" / "listing_nl.json").read_text("utf-8"))
@@ -137,3 +137,47 @@ def test_every_screening_is_stored_with_its_id(tmp_path):
 def test_without_a_database_the_screening_id_is_null():
     with client_for(FakeServices()) as client:
         assert client.post("/screen", json=LISTING).json()["screening_id"] is None
+
+
+def screened(tmp_path):
+    """A client with a SQLite store and the id of one stored screening."""
+    store = Store(f"sqlite:///{tmp_path / 'feedback.db'}")
+    client = client_for(FakeServices(), store)
+    client.__enter__()
+    screening_id = client.post("/screen", json=LISTING).json()["screening_id"]
+    return client, store, screening_id
+
+
+def test_feedback_stores_the_officers_decision(tmp_path):
+    client, store, screening_id = screened(tmp_path)
+    response = client.post("/feedback", json={
+        "screening_id": screening_id, "decision": "confirmed_match",
+        "matched_alert_id": "SR/03331/26", "risk_types": ["Choking"]})
+    assert response.status_code == 201
+    assert response.json() == {"decision_id": 1, "screening_id": screening_id}
+    assert store.count(officer_decisions) == 1
+    client.__exit__(None, None, None)
+
+
+def test_feedback_for_an_unknown_screening_is_404(tmp_path):
+    client, _, _ = screened(tmp_path)
+    response = client.post("/feedback", json={"screening_id": "nope", "decision": "not_a_match"})
+    assert response.status_code == 404
+    client.__exit__(None, None, None)
+
+
+def test_feedback_checks_the_alert_and_the_decision(tmp_path):
+    client, store, screening_id = screened(tmp_path)
+    wrong_alert = {"screening_id": screening_id, "decision": "confirmed_match",
+                   "matched_alert_id": "SR/99999/26"}  # not one of the shown alerts
+    assert client.post("/feedback", json=wrong_alert).status_code == 422
+    assert client.post("/feedback", json={"screening_id": screening_id,
+                                          "decision": "dangerous"}).status_code == 422
+    assert store.count(officer_decisions) == 0
+    client.__exit__(None, None, None)
+
+
+def test_feedback_without_a_database_is_503():
+    with client_for(FakeServices()) as client:
+        response = client.post("/feedback", json={"screening_id": "x", "decision": "not_a_match"})
+    assert response.status_code == 503

@@ -1,11 +1,12 @@
 # services/gateway
 
-The API that BelBazaar calls (#46), FastAPI on port 8000. It calls the models service (port 8001) and llm-guard (port 8002); BelBazaar never talks to those directly. `/feedback` comes in #56.
+The API that BelBazaar calls (#46), FastAPI on port 8000. It calls the models service (port 8001) and llm-guard (port 8002); BelBazaar never talks to those directly.
 
 ## Endpoints
 | Endpoint | What |
 |---|---|
 | `POST /screen` | One listing -> `verdict` (`possible_match` / `no_match`), `top_score`, `verdict_threshold`, top 5 `candidates`, predicted `hazards`, `note` + `note_source`, `guardrails`, `bundle_version`, `latency_ms` |
+| `POST /feedback` | the officer's decision on a screening -> `201 {decision_id, screening_id}`; 404 for an unknown screening, 503 without a database (#56) |
 | `GET /health` | `status` (`ok`, or `degraded` when the models service is down) and the state of both services |
 | `GET /model-info` | bundle version and all bundle tags (git commit, data versions, threshold, metrics) from the models service |
 
@@ -39,3 +40,20 @@ Tests: `pytest searchashouses/tests/api` (#47). The models service and llm-guard
 - **Connection:** from `DATABASE_URL`, or `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` + `POSTGRES_HOST`. In Kubernetes these come from the Secret `postgres-secrets` and the ConfigMap. Without them the gateway runs without a database (`screening_id: null`).
 - The tables are created at start (`create_all`). The tests use a temporary SQLite file (`tests/services/test_db.py`).
 - Measured (#55): five `/screen` calls through the ingress all returned HTTP 200 with a `screening_id`, and the `screenings` table grew by one row per call.
+
+## Officer feedback (#56)
+`POST /feedback` stores a compliance officer's decision in the table `officer_decisions`, linked to the screening. The feedback loop then exports these rows for the next training run (#67).
+
+| Field | Rule |
+|---|---|
+| `screening_id` | from `/screen`; unknown -> 404 |
+| `decision` | `confirmed_match`, `not_a_match` or `needs_more_info`; anything else -> 422 |
+| `matched_alert_id` | optional; must be one of the alerts that screening showed, else 422 |
+| `risk_types` | optional list of confirmed risk types |
+| `comment` | optional, up to 1,000 characters; officers are asked not to write personal data |
+
+Without a database the endpoint answers 503.
+
+```bash
+curl -X POST localhost:8080/feedback -H "Content-Type: application/json" -d '{"screening_id": "<id>", "decision": "confirmed_match", "matched_alert_id": "SR/03331/26", "risk_types": ["Choking"]}'
+```
