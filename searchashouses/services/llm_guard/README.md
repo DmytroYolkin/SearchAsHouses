@@ -1,6 +1,6 @@
 # services/llm_guard
 
-Writes the review note with the LLM behind guardrails G1-G8, with a template fallback when the LLM is off, fails or is blocked. `POST /review`. Built in #40-#45.
+Writes the review note with the LLM behind the guardrails, with a template fallback when the LLM is off, fails or is blocked. FastAPI on port 8002 (`POST /review`, `GET /health`); only the gateway calls it. Built in #40-#45.
 
 **LLM (decided in #3):** Azure OpenAI `gpt-4.1-mini` (1.35 s per note, about $0.38 per 1,000 notes). The tested alternative is a local Ollama model (`granite4:3b`, 4.3 s on the laptop GPU, 14.3 s on CPU).
 
@@ -70,3 +70,28 @@ Tests: `pytest searchashouses/tests/guardrails/test_g4_schema.py`. The live test
 
 In the chain it runs right after G4: `check_citations(llm_note(...), alerts)`.
 Tests: `pytest searchashouses/tests/guardrails/test_g5_citation.py`.
+
+## The service (#45)
+`llm_guard/main.py`: `POST /review` with `{"listing", "hazards", "candidates"}` returns `{"note", "source", "guardrails"}`.
+- **The chain:**
+  1. G1 cleans the text
+  2. G2 checks for injection; if flagged, the template note (the LLM never sees it)
+  3. if `LLM_ENABLED` is off or no key is set, the template note
+  4. otherwise G4: the LLM call with the schema check and one retry
+  5. G5: the citation check
+  6. G7: the template note on any failure
+
+  Only the top 3 candidates, and only these fields, go to the LLM: alert_id, score, product, brand, name, model, risk_types, category, danger.
+- **`guardrails` in the answer:** `g1_removed` (counts), `g2_flagged`, `g2_reasons`, `fallback_reason` (`injection`, `llm_off`, `NoteRejected`, `CitationError`, ...). It holds counts and reasons, never the removed data.
+- **Env:** `LLM_ENABLED`; `AZURE_OPENAI_ENDPOINT`, `_API_KEY`, `_DEPLOYMENT` (a Secret in Kubernetes); `INJECTION_CLASSIFIER` (default true).
+- **Image (`Dockerfile`):**
+  - python:3.11-slim, CPU torch + transformers
+  - the G2 classifier is downloaded at build time with a pinned revision, then the container runs offline
+  - non-root user; 2.8 GB
+  ```bash
+  docker build -t searchashouses-llm-guard:1 services/llm_guard
+  docker run --rm -p 8002:8002 -e AZURE_OPENAI_ENDPOINT -e AZURE_OPENAI_API_KEY -e AZURE_OPENAI_DEPLOYMENT searchashouses-llm-guard:1
+  ```
+- **Measured (#45):** ready in ~10 s. A normal listing gets the LLM note in ~2.1 s (the phone number removed first). An injection gets the template in 0.36 s (rule + classifier 1.00, no LLM call).
+
+Tests: `pytest searchashouses/tests/services/test_llm_guard_service.py` (fake LLM, rules only).

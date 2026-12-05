@@ -1,0 +1,7 @@
+# Runtime packages of the llm-guard service (#45). The injection classifier (G2) needs torch and
+# transformers (CPU build, the same versions as train-cpu and the models service).
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+transformers==5.24.1
+fastapi==0.165.0
+uvicorn==0.54.0
