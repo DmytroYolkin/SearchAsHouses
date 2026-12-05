@@ -1,6 +1,6 @@
 # services/models
 
-The models service (#38): a FastAPI app on port 8001 that loads a `searchashouses-bundle` folder and answers the gateway's two model questions. Only the gateway calls it. The Docker image comes in #39.
+The models service (#38): a FastAPI app on port 8001 that loads a `searchashouses-bundle` folder and answers the gateway's two model questions. Only the gateway calls it. The Docker image is #39.
 
 ## Endpoints
 | Endpoint | Body | Answer |
@@ -27,3 +27,22 @@ curl localhost:8001/health
 curl -X POST localhost:8001/candidates -H "Content-Type: application/json" -d '{"text": "Kinder regenjas blauw", "k": 3}'
 ```
 Tests (from the repo root): `pytest searchashouses/tests/services/test_models.py`
+
+## Docker image (#39)
+The image holds the code and one registered bundle, so it always serves exactly that version.
+```bash
+# from searchashouses/ (needs an az login; downloads about 1 GB into the git-ignored services/models/bundle/)
+python services/models/fetch_bundle.py --version 2
+docker build -t searchashouses-models:2 services/models
+docker run --rm -p 8001:8001 searchashouses-models:2
+curl localhost:8001/health      # {"status":"ok","bundle_version":"2",...}
+```
+- `fetch_bundle.py`: `ml_client.models.download`, then copies the folder that holds `bundle.json` to `bundle/` and writes `BUNDLE_VERSION.txt`.
+- `Dockerfile`:
+  - python:3.11-slim with the CPU-only torch of `requirements.txt` (the packages are their own layer, so a code change rebuilds in seconds)
+  - copies `models_service/` and `bundle/` (to `/bundle`)
+  - runs as the non-root user `app`
+  - works offline (`HF_HUB_OFFLINE`)
+  - reads `BUNDLE_VERSION` from the bundle at start
+- `.dockerignore`: only `requirements.txt`, `models_service/` and `bundle/` go into the build.
+- Image size 2.58 GB (torch ~0.8 GB, bundle 1 GB). Start-up about 16 s; about 970 MB of memory.

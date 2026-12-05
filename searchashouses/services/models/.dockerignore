@@ -1,0 +1,7 @@
+# Only requirements.txt, models_service/ and bundle/ go into the image (#39).
+**/__pycache__
+**/*.pyc
+*.md
+fetch_bundle.py
+Dockerfile
+.dockerignore
