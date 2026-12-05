@@ -1,0 +1,33 @@
+# llm-guard service (#45): review note behind the guardrails. Internal only: http://llm-guard:8002.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-guard
+  labels: {app: llm-guard}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: llm-guard}
+  template:
+    metadata:
+      labels: {app: llm-guard}
+    spec:
+      containers:
+        - name: llm-guard
+          image: searchashouses-llm-guard:1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8002
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {cpu: "2", memory: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm-guard
+spec:
+  selector: {app: llm-guard}
+  ports:
+    - port: 8002
+      targetPort: 8002
