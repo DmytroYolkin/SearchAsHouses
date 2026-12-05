@@ -61,3 +61,12 @@ Tests: `pytest searchashouses/tests/guardrails/test_g2_injection.py`. The classi
 Resource: `azureml/setup/openai_resource.sh` creates `aoai-searchashouses` (S0, Sweden Central) and the deployment `gpt-4.1-mini` (2025-04-14, GlobalStandard, 10k tokens per minute), and writes the endpoint and key into the git-ignored `.env`. A real note takes about 1.2-1.6 s.
 
 Tests: `pytest searchashouses/tests/guardrails/test_g4_schema.py`. The live test runs only when `AZURE_OPENAI_API_KEY` is set.
+
+## Guardrail G5: citation check (#44)
+`llm_guard/g5_citations.py`, `check_citations(note, alerts)`:
+- every entry of `cited_alerts` must be one of the alert IDs sent to the LLM
+- `summary` and `hazard_plain` are scanned for anything shaped like a Safety Gate reference (`[A-Z]{1,4}` + optional 2 digits `/` 4-6 digits `/` 2 digits); it covers `SR/03331/26`, `A12/02590/24` and `INFO/00012/25`, which are the formats of the 12,135 alerts
+- any unknown reference raises `CitationError`, and `make_note` (G7) uses the template note, with no retry
+
+In the chain it runs right after G4: `check_citations(llm_note(...), alerts)`.
+Tests: `pytest searchashouses/tests/guardrails/test_g5_citation.py`.
