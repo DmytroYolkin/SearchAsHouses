@@ -1,0 +1,13 @@
+# The FAISS index on a PersistentVolume (#51): it survives pod restarts, and the refresh-index
+# CronJob (#66) adds new alerts to it without a new image. k3d's default StorageClass
+# "local-path" creates the volume on the node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: models-index
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi # the index is ~20 MB; room for many weekly refreshes

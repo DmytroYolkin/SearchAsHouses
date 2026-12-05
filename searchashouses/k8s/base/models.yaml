@@ -13,6 +13,26 @@ spec:
     metadata:
       labels: {app: models}
     spec:
+      securityContext:
+        fsGroup: 10001 # the volume is writable for the image's non-root user "app"
+      initContainers:
+        # Copy the index from the image to the volume, but only when the volume holds another
+        # bundle version (or nothing yet): a new bundle never runs with an old index, and new
+        # alerts added by the refresh CronJob (#66) are kept until the next bundle (#51).
+        - name: copy-index
+          image: searchashouses-models:2
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - >-
+              if cmp -s /bundle/BUNDLE_VERSION.txt /data/index/BUNDLE_VERSION.txt; then
+              echo "index on the volume is already bundle $(cat /bundle/BUNDLE_VERSION.txt)";
+              else rm -rf /data/index && mkdir -p /data/index &&
+              cp -r /bundle/index/. /data/index/ &&
+              cp /bundle/BUNDLE_VERSION.txt /data/index/ &&
+              echo "copied the index of bundle $(cat /bundle/BUNDLE_VERSION.txt)"; fi
+          volumeMounts:
+            - {name: index, mountPath: /data}
       containers:
         - name: models
           image: searchashouses-models:2
@@ -33,9 +53,15 @@ spec:
           env: # PyTorch: as many threads as the CPU limit, not one per host core (#143)
             - {name: OMP_NUM_THREADS, value: "2"}
             - {name: MKL_NUM_THREADS, value: "2"}
+            - {name: INDEX_PATH, value: /data/index} # the index on the volume (#51)
           resources:
             requests: {cpu: 500m, memory: 1536Mi}
             limits: {cpu: "2", memory: 2560Mi}
+          volumeMounts:
+            - {name: index, mountPath: /data}
+      volumes:
+        - name: index
+          persistentVolumeClaim: {claimName: models-index}
 ---
 apiVersion: v1
 kind: Service

@@ -10,6 +10,7 @@ The shared manifests for the local k3d cluster (kustomize). Built in #49, #50, #
 | `llm-guard.yaml` | Deployment + ClusterIP Service `llm-guard:8002`; requests 250m / 1 GiB, limits 2 / 2 GiB |
 | `gateway.yaml` | Deployment + ClusterIP Service `gateway:8000` + Ingress (Traefik, path `/`); requests 50m / 96 MiB, limits 500m / 256 MiB; `MODELS_URL`, `LLM_GUARD_URL` |
 | `config.yaml` | ConfigMap `searchashouses-config` (#50): service URLs, `LLM_ENABLED`, `INJECTION_CLASSIFIER`, `AZURE_OPENAI_DEPLOYMENT`; read by gateway and llm-guard with `envFrom` |
+| `index-pvc.yaml` | PersistentVolumeClaim `models-index` (1 GiB, local-path) for the FAISS index (#51) |
 | `kustomization.yaml` | the resources, the namespace and the image tags in one place (deploy.yml changes them, #58) |
 
 The models and llm-guard services are internal; BelBazaar reaches only the gateway, at **http://localhost:8080** (the k3d port mapping -> Traefik -> the Ingress).
@@ -48,3 +49,14 @@ Measured (#49):
   - `kubectl describe pod` shows the three probes
   - a deleted gateway pod was back and Ready after 7 s
   - `/screen` through the ingress: ~0.36 s without the note, 5-6 s with the LLM note (2 s in plain Docker; the 2-CPU limit on llm-guard is the likely reason, looked at in #53)
+
+## The index on a PersistentVolume (#51)
+- The models pod mounts the PVC `models-index` at `/data` and reads the index from `INDEX_PATH=/data/index`. It no longer reads from the copy inside the image.
+- The init container `copy-index` (the same image) copies `/bundle/index` to the volume, but **only when the volume holds another bundle version**, compared through `BUNDLE_VERSION.txt`.
+  - A new bundle never runs with an old index.
+  - Alerts that the refresh-index CronJob (#66) adds are kept until the next bundle.
+- `fsGroup: 10001` makes the volume writable for the image's non-root user.
+- Measured (#51):
+  - `kubectl get pvc` -> `models-index Bound`
+  - the first start logged "copied the index of bundle 2"
+  - after deleting the pod: "index on the volume is already bundle 2", with the same file timestamp

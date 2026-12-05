@@ -6,7 +6,8 @@
     GET  /model-info                          -> bundle version, all bundle tags, labels (#46)
 
 The bundle folder comes from the env var BUNDLE_PATH and its registry version from
-BUNDLE_VERSION (set in the Docker image, #39, or the Kubernetes Deployment, #49).
+BUNDLE_VERSION (set in the Docker image, #39). INDEX_PATH (optional) points to the FAISS index
+on a PersistentVolume instead of <bundle>/index (#51).
 Run: uvicorn models_service.main:app --port 8001
 """
 
@@ -35,7 +36,8 @@ def create_app(bundle: Bundle | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.bundle = bundle or from_folder(os.environ["BUNDLE_PATH"],
-                                                 os.environ.get("BUNDLE_VERSION", "unknown"))
+                                                 os.environ.get("BUNDLE_VERSION", "unknown"),
+                                                 os.environ.get("INDEX_PATH"))
         yield
 
     app = FastAPI(title="SearchAsHouses models service", lifespan=lifespan)

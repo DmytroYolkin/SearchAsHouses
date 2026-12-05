@@ -16,7 +16,7 @@ Texts must be 1-5,000 characters (422 otherwise). The gateway decides what is fl
   - `Bundle` holds two functions, `encode` (matcher) and `hazard_probs` (hazard classifier), plus the FAISS index, the alert references, the labels and the thresholds
   - `from_folder()` loads a real bundle folder (matcher/, index/, hazard/, bundle.json)
   - the tests pass tiny fake functions instead, so they need no torch
-- `models_service/main.py`: `create_app(bundle)`. Without a bundle it loads one at start-up from `BUNDLE_PATH`, with the registry version from `BUNDLE_VERSION`.
+- `models_service/main.py`: `create_app(bundle)`. Without a bundle it loads one at start-up from `BUNDLE_PATH`, with the registry version from `BUNDLE_VERSION`. The optional `INDEX_PATH` reads the FAISS index from another folder, such as the PersistentVolume in Kubernetes (#51).
 - `requirements.txt`: the runtime packages, with the same model library versions as the train-cpu environment.
 
 ## Run locally
