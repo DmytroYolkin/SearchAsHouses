@@ -9,3 +9,5 @@ faiss-cpu==1.16.0
 # Needed by the service tests (#38): FastAPI and its test client.
 fastapi==0.165.0
 httpx==0.29.0
+# Needed by the gateway database tests (#55): SQLAlchemy with a temporary SQLite file.
+sqlalchemy==2.1.9
