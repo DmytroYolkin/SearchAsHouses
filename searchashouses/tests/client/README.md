@@ -12,3 +12,8 @@ Plays BelBazaar's backend during testing (#52). Commands run from `searchashouse
 - The sample listings: 6 listings in Dutch, French and English.
   - 4 are written like real recent alerts: the Flying Tiger xylophone SR/03331/26, a Starlet gel nail polish SR/03232/26, the Lisciani carrot toy SR/03254/26 and the Piper K duck keyring SR/03243/26
   - 2 are normal products: an office chair and a frying pan
+- `latency.py` (#53): N requests without the note (the 6 samples in turn, one at a time, after 5 warm-up requests). It prints p50, p95, the maximum and the mean, for the client round trip and for the gateway's `latency_ms`:
+  ```bash
+  python tests/client/latency.py --requests 200
+  ```
+  Measured (#53, after the #143 fix): p50 118 ms, **p95 149 ms**, max 179 ms. The gateway itself has p95 136 ms. Target p95 < 2 s: met.
