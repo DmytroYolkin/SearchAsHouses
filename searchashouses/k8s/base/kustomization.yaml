@@ -9,6 +9,7 @@ resources:
   - models.yaml
   - llm-guard.yaml
   - gateway.yaml
+  - postgres.yaml
 # The image tags in one place; deploy.yml (#58) changes them, and #48 points them to GHCR.
 images:
   - name: searchashouses-models

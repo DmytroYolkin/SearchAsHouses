@@ -1,0 +1,60 @@
+# Postgres for screenings and officer decisions (#54). A StatefulSet keeps a stable name
+# (postgres-0) and its own volume; the headless Service gives the DNS name "postgres".
+# User, password and database come from the Secret "postgres-secrets" (made from .env by
+# k8s/create_secret.sh, never in git).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  clusterIP: None # headless: the name points straight at the pod
+  selector: {app: postgres}
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17.11-alpine
+          ports:
+            - containerPort: 5432
+          envFrom:
+            - secretRef: {name: postgres-secrets} # POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata} # a sub-folder of the volume
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+  volumeClaimTemplates: # one volume per pod, kept when the pod is deleted
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 1Gi

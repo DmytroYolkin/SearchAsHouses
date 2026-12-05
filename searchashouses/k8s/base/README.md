@@ -11,6 +11,7 @@ The shared manifests for the local k3d cluster (kustomize). Built in #49, #50, #
 | `gateway.yaml` | Deployment + ClusterIP Service `gateway:8000` + Ingress (Traefik, path `/`); requests 50m / 96 MiB, limits 500m / 256 MiB; `MODELS_URL`, `LLM_GUARD_URL` |
 | `config.yaml` | ConfigMap `searchashouses-config` (#50): service URLs, `LLM_ENABLED`, `INJECTION_CLASSIFIER`, `AZURE_OPENAI_DEPLOYMENT`; read by gateway and llm-guard with `envFrom` |
 | `index-pvc.yaml` | PersistentVolumeClaim `models-index` (1 GiB, local-path) for the FAISS index (#51) |
+| `postgres.yaml` | Postgres 17.11 StatefulSet `postgres` (1 replica, volumeClaimTemplate `data` 1 GiB, pg_isready probes, req 100m/128 MiB, lim 500m/512 MiB) + headless Service `postgres:5432` (#54) |
 | `kustomization.yaml` | the resources, the namespace and the image tags in one place (deploy.yml changes them, #58) |
 
 The models and llm-guard services are internal; BelBazaar reaches only the gateway, at **http://localhost:8080** (the k3d port mapping -> Traefik -> the Ingress).
@@ -39,7 +40,9 @@ Measured (#49):
   - a **startup probe**: every 5 s; up to 180 s for models and llm-guard, which load their models first, and 60 s for the gateway
   - a **readiness probe**: every 10 s; traffic goes only to ready pods, so a rolling update has no downtime
   - a **liveness probe**: every 20 s; after 3 failures the container is restarted
-- **Secret:** `llm-guard-secrets` holds `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`.
+- **Secrets:** `k8s/create_secret.sh` makes both from `.env`:
+  - `llm-guard-secrets`: `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`
+  - `postgres-secrets`: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (#54)
   - It is created from `.env` by `k8s/create_secret.sh`; the values are never printed and never in git.
   - llm-guard reads it with `envFrom` (`optional: true`); without it, every note is the template.
   ```bash
@@ -60,3 +63,11 @@ Measured (#49):
   - `kubectl get pvc` -> `models-index Bound`
   - the first start logged "copied the index of bundle 2"
   - after deleting the pod: "index on the volume is already bundle 2", with the same file timestamp
+
+## Postgres (#54)
+- A StatefulSet gives a stable pod name (`postgres-0`) and its own volume (`data-postgres-0`), which is kept when the pod is deleted.
+- The headless Service gives the name `postgres` inside the cluster.
+- User, password and database come from `postgres-secrets`, made from `.env` by `create_secret.sh`; the manifest has no password.
+- Measured (#54):
+  - `kubectl get statefulset postgres` -> 1/1
+  - a row written before `kubectl delete pod postgres-0` was still there afterwards
