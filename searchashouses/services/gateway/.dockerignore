@@ -1,0 +1,6 @@
+# Only requirements.txt and gateway/ go into the image (#46).
+**/__pycache__
+**/*.pyc
+*.md
+Dockerfile
+.dockerignore
