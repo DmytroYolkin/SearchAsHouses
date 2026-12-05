@@ -1,4 +1,6 @@
-# Runtime packages of the gateway (#46): no models here, it calls the other two services.
+# Runtime packages of the gateway (#46, #55): no models; SQLAlchemy + psycopg for postgres.
 fastapi==0.165.0
 uvicorn==0.54.0
 httpx==0.29.0
+sqlalchemy==2.1.9
+psycopg[binary]==3.3.8

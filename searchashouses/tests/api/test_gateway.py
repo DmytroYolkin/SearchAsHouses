@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
 sys.path.insert(0, str(PROJECT / "services" / "gateway"))
+from gateway.db import Store, screenings  # noqa: E402
 from gateway.main import create_app  # noqa: E402
 
 LISTING = json.loads((PROJECT / "data" / "samples" / "listing_nl.json").read_text("utf-8"))
@@ -54,8 +55,8 @@ class FakeServices:
         return httpx.Response(404)
 
 
-def client_for(services):
-    return TestClient(create_app(transport=httpx.MockTransport(services)))
+def client_for(services, store=None):
+    return TestClient(create_app(transport=httpx.MockTransport(services), store=store))
 
 
 def test_a_possible_match_gets_alerts_hazards_and_a_note():
@@ -121,3 +122,18 @@ def test_bad_requests_get_422(change):
         body.pop("title")
     with client_for(FakeServices()) as client:
         assert client.post("/screen", json=body).status_code == 422
+
+
+def test_every_screening_is_stored_with_its_id(tmp_path):
+    store = Store(f"sqlite:///{tmp_path / 'gateway.db'}")
+    with client_for(FakeServices(), store) as client:
+        body = client.post("/screen", json=LISTING).json()
+    assert store.count(screenings) == 1
+    saved = store.get_screening(body["screening_id"])
+    assert saved["listing_id"] == LISTING["listing_id"] and saved["verdict"] == "possible_match"
+    assert saved["git_commit"] == "d11c50e"
+
+
+def test_without_a_database_the_screening_id_is_null():
+    with client_for(FakeServices()) as client:
+        assert client.post("/screen", json=LISTING).json()["screening_id"] is None

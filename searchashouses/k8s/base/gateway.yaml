@@ -32,6 +32,7 @@ spec:
             failureThreshold: 3
           envFrom:
             - configMapRef: {name: searchashouses-config}
+            - secretRef: {name: postgres-secrets, optional: true} # database login (#55)
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {cpu: 500m, memory: 256Mi}

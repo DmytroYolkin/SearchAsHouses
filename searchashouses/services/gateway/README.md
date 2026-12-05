@@ -31,3 +31,11 @@ curl -X POST localhost:8000/screen -H "Content-Type: application/json" -d @searc
 Measured (#46): the Dutch sample gets `possible_match` with SR/03331/26 (the recalled Flying Tiger xylophone), Choking 0.90 and an LLM note, in 1.95 s. Without the note it takes about 0.3 s. An office chair gets `no_match`. Image size 144 MB.
 
 Tests: `pytest searchashouses/tests/api` (#47). The models service and llm-guard are mocked with an httpx MockTransport. The tests cover a possible match, no match (no LLM call), `include_note: false`, llm-guard down, models down (503, degraded), and six 422 cases. CI runs them, because `pyproject.toml` points pytest at `searchashouses/tests`.
+
+## Database (#55)
+`gateway/db.py` (SQLAlchemy Core) writes **one row per /screen** to the table `screenings`, and `/screen` returns its id as `screening_id` (needed by `/feedback`, #56).
+- **Columns:** id (UUID), listing_id, created_at, verdict, top_score, verdict_threshold, top_alerts, hazards, note_source, bundle_version, git_commit, latency_ms.
+- **No personal data:** the listing text and the note text are never stored.
+- **Connection:** from `DATABASE_URL`, or `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` + `POSTGRES_HOST`. In Kubernetes these come from the Secret `postgres-secrets` and the ConfigMap. Without them the gateway runs without a database (`screening_id: null`).
+- The tables are created at start (`create_all`). The tests use a temporary SQLite file (`tests/services/test_db.py`).
+- Measured (#55): five `/screen` calls through the ingress all returned HTTP 200 with a `screening_id`, and the `screenings` table grew by one row per call.

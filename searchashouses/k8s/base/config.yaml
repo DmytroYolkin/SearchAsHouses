@@ -10,3 +10,4 @@ data:
   LLM_ENABLED: "true"
   INJECTION_CLASSIFIER: "true"
   AZURE_OPENAI_DEPLOYMENT: "gpt-4.1-mini"
+  POSTGRES_HOST: "postgres" # the gateway stores screenings there (#55)
