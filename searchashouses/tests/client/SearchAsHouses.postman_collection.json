@@ -1,0 +1,122 @@
+{
+  "info": {
+    "name": "SearchAsHouses gateway (BelBazaar)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Requests BelBazaar sends to the SearchAsHouses gateway (#52). baseUrl: the k3d ingress."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/health",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "health"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Model info",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/model-info",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "model-info"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Screen a Dutch listing (with note)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screen",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screen"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"listing_id\": \"BB-1001\",\n  \"title\": \"Houten xylofoon voor peuters met stokje\",\n  \"description\": \"Xylofoon met 8 gekleurde metalen toetsen op een houten frame, met kleine plastic schroefjes. Merk Flying Tiger, model 3033045. Vanaf 12 maanden. Gemaakt in China.\",\n  \"brand\": \"Flying Tiger\",\n  \"language\": \"nl\",\n  \"include_note\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "Screen without the note",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screen",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screen"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"listing_id\": \"BB-1001\",\n  \"title\": \"Houten xylofoon voor peuters met stokje\",\n  \"description\": \"Xylofoon met 8 gekleurde metalen toetsen op een houten frame, met kleine plastic schroefjes. Merk Flying Tiger, model 3033045. Vanaf 12 maanden. Gemaakt in China.\",\n  \"brand\": \"Flying Tiger\",\n  \"language\": \"nl\",\n  \"include_note\": false\n}"
+        }
+      }
+    },
+    {
+      "name": "Bad request (422)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/screen",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "screen"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"listing_id\": \"x\"\n}"
+        }
+      }
+    }
+  ]
+}
