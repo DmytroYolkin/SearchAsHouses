@@ -1,15 +1,18 @@
 """build_index (#23): embeds every alert with the trained matcher and saves a FAISS index.
 
-Inputs: the matcher model folder (train_matcher) and the `documents` output of build_pairs
-(alerts.jsonl: alert_id, text, split, category, risk_types, ...). Every alert goes into the index,
-test alerts too: a test listing must be able to find its alert.
+Inputs: the matcher model folder (train_matcher), the `documents` output of build_pairs
+(alerts.jsonl: alert_id, text, split, category, risk_types, ...) and the validated alerts of
+validate_alerts (for the alert details, #136). Every alert goes into the index, test alerts too:
+a test listing must be able to find its alert.
 
 Index: faiss.IndexFlatIP on normalized vectors, so the inner product is the cosine similarity.
 "Flat" = exact search over all vectors; 12,135 alerts x 384 numbers is only about 18 MB, so an
 approximate index would save nothing.
 
 Output folder: alerts.faiss (the index) and alerts.jsonl (row i of the index -> alert reference:
-alert_id, category, risk_types, publication_date), plus index_config.json.
+alert_id, category, risk_types, publication_date + the details product, brand, name, model,
+danger and url), plus index_config.json. The models service returns a reference as it is, so the
+gateway can show the alert and llm-guard can quote its danger text without a second data source.
 """
 
 import argparse
@@ -21,6 +24,18 @@ import faiss
 import numpy as np
 
 REFERENCE_FIELDS = ("alert_id", "category", "risk_types", "publication_date")
+DETAIL_FIELDS = ("product", "brand", "name", "model", "danger", "url")  # from the alerts (#136)
+
+
+def make_references(documents: list[dict], alerts: list[dict]) -> list[dict]:
+    """One reference per document (same order as the index rows) with the alert details.
+
+    An alert missing from `alerts` keeps the reference fields; its details are None.
+    """
+    details = {a["alert_id"]: a for a in alerts}
+    return [{**{f: d.get(f) for f in REFERENCE_FIELDS},
+             **{f: details.get(d["alert_id"], {}).get(f) for f in DETAIL_FIELDS}}
+            for d in documents]
 
 
 def build(texts: list[str], encode) -> faiss.IndexFlatIP:
@@ -62,6 +77,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--matcher", required=True, help="model folder of train_matcher")
     parser.add_argument("--documents", required=True, help="build_pairs documents folder")
+    parser.add_argument("--alerts", required=True, help="validate_alerts output (alerts.jsonl)")
     parser.add_argument("--index", required=True, help="output folder")
     args = parser.parse_args()
 
@@ -71,11 +87,14 @@ def main() -> None:
     with (Path(args.documents) / "alerts.jsonl").open(encoding="utf-8") as handle:
         documents = [json.loads(line) for line in handle]
 
+    with (Path(args.alerts) / "alerts.jsonl").open(encoding="utf-8") as handle:
+        alerts = [json.loads(line) for line in handle]
+
     def encode(texts):
         return model.encode(texts, batch_size=64, normalize_embeddings=True)
 
     index = build([d["text"] for d in documents], encode)
-    references = [{field: d.get(field) for field in REFERENCE_FIELDS} for d in documents]
+    references = make_references(documents, alerts)
     config = {"alerts": index.ntotal, "dimension": index.d, "metric": "cosine (IndexFlatIP)",
               "matcher": json.loads((Path(args.matcher) / "matcher_config.json").read_text())}
     save(index, references, Path(args.index), config)
@@ -84,7 +103,9 @@ def main() -> None:
     sample = documents[:200]
     top = search(index, references, [d["text"] for d in sample], encode, k=1)
     self_top1 = sum(t[0][0] == d["alert_id"] for t, d in zip(top, sample)) / len(sample)
-    metrics = {"alerts_indexed": index.ntotal, "dimension": index.d, "self_top1": self_top1}
+    with_danger = sum(bool(r["danger"]) for r in references) / len(references)
+    metrics = {"alerts_indexed": index.ntotal, "dimension": index.d, "self_top1": self_top1,
+               "share_with_danger": with_danger}
     if os.environ.get("MLFLOW_TRACKING_URI"):  # set by Azure ML inside a job; not on a laptop
         import mlflow
 

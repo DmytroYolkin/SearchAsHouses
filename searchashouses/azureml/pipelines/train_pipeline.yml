@@ -67,6 +67,7 @@ jobs:
     inputs:
       matcher: ${{parent.jobs.matcher.outputs.model}}
       documents: ${{parent.jobs.pairs.outputs.documents}}
+      alerts: ${{parent.jobs.validate.outputs.validated}}
     limits:
       timeout: 3600
 

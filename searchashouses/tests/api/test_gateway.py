@@ -39,7 +39,9 @@ class FakeServices:
         if path == "/candidates":
             return httpx.Response(200, json={"candidates": [
                 {"alert_id": "SR/03331/26", "score": self.top_score, "category": "Toys",
-                 "risk_types": ["Choking"], "publication_date": "2026-11-20"},
+                 "risk_types": ["Choking"], "publication_date": "2026-11-20",
+                 "product": "Xylophone", "brand": "Toyco", "name": None, "model": "X1",
+                 "danger": "Small parts can come off.", "url": "https://example.org/a1"},
                 {"alert_id": "A12/03411/24", "score": 0.41}]})
         if path == "/hazards":
             return httpx.Response(200, json={"hazards": [
@@ -181,3 +183,16 @@ def test_feedback_without_a_database_is_503():
     with client_for(FakeServices()) as client:
         response = client.post("/feedback", json={"screening_id": "x", "decision": "not_a_match"})
     assert response.status_code == 503
+
+
+def test_candidates_show_the_alert_details_but_the_danger_text_only_goes_to_the_note():
+    """#136: the index references carry product, brand, model, url and danger."""
+    services = FakeServices()
+    with client_for(services) as client:
+        body = client.post("/screen", json=LISTING).json()
+    first = body["candidates"][0]
+    assert first["product"] == "Xylophone" and first["brand"] == "Toyco"
+    assert first["model"] == "X1" and first["url"] == "https://example.org/a1"
+    assert "danger" not in first  # long text: in the review note, not in every candidate
+    assert services.sent["/review"]["candidates"][0]["danger"] == "Small parts can come off."
+    assert body["candidates"][1]["product"] is None  # an old bundle without details still works
