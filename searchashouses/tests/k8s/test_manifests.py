@@ -1,4 +1,4 @@
-"""Checks of the Kubernetes manifests (#143): PyTorch must use as many threads as its CPU limit."""
+"""Checks of the Kubernetes manifests: PyTorch threads (#143) and the index volume (#51)."""
 
 from pathlib import Path
 
@@ -24,3 +24,21 @@ def test_torch_threads_match_the_cpu_limit(file):
     env = {e["name"]: str(e["value"]) for e in spec.get("env", [])}
     for name in THREAD_VARS:
         assert env.get(name) == limit, f"{file}: {name} should be {limit}"
+
+
+def deployment(file: str) -> dict:
+    return next(d for d in yaml.safe_load_all((BASE / file).read_text(encoding="utf-8"))
+                if d and d["kind"] == "Deployment")
+
+
+def test_the_index_lives_on_the_persistent_volume():
+    pvc = yaml.safe_load((BASE / "index-pvc.yaml").read_text(encoding="utf-8"))
+    assert pvc["kind"] == "PersistentVolumeClaim" and pvc["metadata"]["name"] == "models-index"
+    pod = deployment("models.yaml")["spec"]["template"]["spec"]
+    assert pod["volumes"] == [{"name": "index",
+                               "persistentVolumeClaim": {"claimName": "models-index"}}]
+    env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
+    assert env["INDEX_PATH"] == "/data/index"
+    copy = pod["initContainers"][0]
+    assert copy["image"] == pod["containers"][0]["image"]  # the index of the same bundle
+    assert "BUNDLE_VERSION.txt" in copy["args"][0]  # copies only when the version differs

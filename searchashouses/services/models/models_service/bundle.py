@@ -84,13 +84,18 @@ def load_hazard(folder: Path):
     return hazard_probs, config
 
 
-def from_folder(folder: Path, version: str = "unknown") -> Bundle:
-    """Load a real bundle folder (needs torch, transformers and sentence-transformers)."""
+def from_folder(folder: Path, version: str = "unknown", index_folder: Path | None = None) -> Bundle:
+    """Load a real bundle folder (needs torch, transformers and sentence-transformers).
+
+    index_folder: the FAISS index somewhere else than <bundle>/index, e.g. on a Kubernetes
+    PersistentVolume (#51), where the refresh-index CronJob can add new alerts (#66).
+    """
     folder = Path(folder)
+    index_folder = Path(index_folder) if index_folder else folder / "index"
     hazard_probs, config = load_hazard(folder / "hazard")
     manifest = json.loads((folder / "bundle.json").read_text(encoding="utf-8"))
     return Bundle(encode=load_matcher(folder / "matcher"), hazard_probs=hazard_probs,
-                  index=faiss.read_index(str(folder / "index" / "alerts.faiss")),
-                  references=read_jsonl(folder / "index" / "alerts.jsonl"),
+                  index=faiss.read_index(str(index_folder / "alerts.faiss")),
+                  references=read_jsonl(index_folder / "alerts.jsonl"),
                   labels=config["labels"], thresholds=config["thresholds"],
                   tags=manifest.get("tags", {}), version=version)

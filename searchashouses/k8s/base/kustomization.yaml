@@ -5,6 +5,7 @@ namespace: searchashouses
 resources:
   - namespace.yaml
   - config.yaml
+  - index-pvc.yaml
   - models.yaml
   - llm-guard.yaml
   - gateway.yaml
