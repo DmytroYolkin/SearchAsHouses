@@ -1,0 +1,5 @@
+# Everything of SearchAsHouses lives in one namespace (#49).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: searchashouses
