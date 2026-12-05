@@ -5,6 +5,8 @@
 # Without the AZURE_OPENAI_* variables (or with LLM_ENABLED=false) every note is the template.
 FROM python:3.11-slim
 
+LABEL org.opencontainers.image.source="https://github.com/DmytroYolkin/SearchAsHouses"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/models

@@ -3,6 +3,8 @@
 #   docker run --rm -p 8000:8000 -e MODELS_URL=http://models:8001 -e LLM_GUARD_URL=http://llm-guard:8002 searchashouses-gateway:1
 FROM python:3.11-slim
 
+LABEL org.opencontainers.image.source="https://github.com/DmytroYolkin/SearchAsHouses"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
