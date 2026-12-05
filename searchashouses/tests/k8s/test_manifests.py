@@ -1,4 +1,4 @@
-"""Checks of the Kubernetes manifests: PyTorch threads (#143) and the index volume (#51)."""
+"""Checks of the Kubernetes manifests: torch threads (#143), index volume (#51), postgres (#54)."""
 
 from pathlib import Path
 
@@ -42,3 +42,15 @@ def test_the_index_lives_on_the_persistent_volume():
     copy = pod["initContainers"][0]
     assert copy["image"] == pod["containers"][0]["image"]  # the index of the same bundle
     assert "BUNDLE_VERSION.txt" in copy["args"][0]  # copies only when the version differs
+
+
+def test_postgres_keeps_its_data_and_its_password_out_of_git():
+    text = (BASE / "postgres.yaml").read_text(encoding="utf-8")
+    docs = [d for d in yaml.safe_load_all(text) if d]
+    service = next(d for d in docs if d["kind"] == "Service")
+    stateful = next(d for d in docs if d["kind"] == "StatefulSet")
+    assert service["spec"]["clusterIP"] == "None"  # headless
+    assert stateful["spec"]["volumeClaimTemplates"][0]["metadata"]["name"] == "data"
+    container = stateful["spec"]["template"]["spec"]["containers"][0]
+    assert container["envFrom"] == [{"secretRef": {"name": "postgres-secrets"}}]
+    assert "PASSWORD" not in str(container.get("env", []))  # no password in the manifest
