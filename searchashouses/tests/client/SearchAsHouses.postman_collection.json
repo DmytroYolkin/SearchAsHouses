@@ -117,6 +117,31 @@
           "raw": "{\n  \"listing_id\": \"x\"\n}"
         }
       }
+    },
+    {
+      "name": "Feedback: officer decision",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"screening_id\": \"<screening_id from /screen>\",\n  \"decision\": \"confirmed_match\",\n  \"matched_alert_id\": \"SR/03331/26\",\n  \"risk_types\": [\n    \"Choking\"\n  ],\n  \"comment\": \"Same model number as the alert.\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/feedback",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "feedback"
+          ]
+        }
+      }
     }
   ]
 }

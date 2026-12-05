@@ -1,6 +1,7 @@
 """Gateway (#46): the API that BelBazaar calls. Port 8000.
 
     POST /screen      one listing -> possible match or not, candidate alerts, risk types, note
+    POST /feedback    the officer's decision on a screening (#56)
     GET  /health      the gateway and the two services it needs
     GET  /model-info  bundle version, git commit, data versions, threshold, metrics
 
@@ -46,6 +47,16 @@ class ListingIn(BaseModel):
     brand: str | None = Field(default=None, max_length=100)
     language: Literal["nl", "fr", "en"] | None = None
     include_note: bool = True  # false: no LLM note (used to measure latency without it)
+
+
+class FeedbackIn(BaseModel):
+    """The compliance officer's decision on one screening (#56)."""
+
+    screening_id: str = Field(min_length=1, max_length=36)
+    decision: Literal["confirmed_match", "not_a_match", "needs_more_info"]
+    matched_alert_id: str | None = Field(default=None, max_length=30)  # must be a shown alert
+    risk_types: list[str] = Field(default_factory=list, max_length=20)  # confirmed risk types
+    comment: str | None = Field(default=None, max_length=1000)  # no personal data, please
 
 
 class Candidate(BaseModel):
@@ -151,6 +162,23 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
             note=note, note_source=source, guardrails=guardrails,
             bundle_version=info["bundle_version"], latency_ms=latency,
             screening_id=screening_id)
+
+    @app.post("/feedback", status_code=201)
+    async def feedback(body: FeedbackIn):
+        """Store the decision; it goes back into training through the officer_decisions table."""
+        store = app.state.store
+        if store is None:
+            raise HTTPException(503, "no database configured")
+        screening = await asyncio.to_thread(store.get_screening, body.screening_id)
+        if screening is None:
+            raise HTTPException(404, f"unknown screening_id {body.screening_id}")
+        shown = {a["alert_id"] for a in screening["top_alerts"] or []}
+        if body.matched_alert_id and body.matched_alert_id not in shown:
+            raise HTTPException(422, "matched_alert_id is not one of this screening's alerts")
+        decision_id = await asyncio.to_thread(store.add_decision, body.screening_id, {
+            "decision": body.decision, "matched_alert_id": body.matched_alert_id,
+            "risk_types": body.risk_types, "comment": body.comment})
+        return {"decision_id": decision_id, "screening_id": body.screening_id}
 
     @app.get("/health")
     async def health():
