@@ -4,6 +4,7 @@ kind: Kustomization
 namespace: searchashouses
 resources:
   - namespace.yaml
+  - config.yaml
   - models.yaml
   - llm-guard.yaml
   - gateway.yaml

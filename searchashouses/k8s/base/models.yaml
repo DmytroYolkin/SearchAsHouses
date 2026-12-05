@@ -19,6 +19,17 @@ spec:
           imagePullPolicy: IfNotPresent # imported with k3d image import; GHCR comes with #48/#58
           ports:
             - containerPort: 8001
+          startupProbe: # the models load at start; allow up to 180 s
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe: # only send traffic when /health answers
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 10
+          livenessProbe: # restart the container when it stops answering
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 20
+            failureThreshold: 3
           resources:
             requests: {cpu: 500m, memory: 1536Mi}
             limits: {cpu: "2", memory: 2560Mi}

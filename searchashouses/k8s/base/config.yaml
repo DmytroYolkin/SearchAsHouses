@@ -1,0 +1,12 @@
+# Settings that are not secret (#50). The Azure OpenAI endpoint and key are in the Secret
+# "llm-guard-secrets", made from .env by k8s/create_secret.sh, never stored in git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searchashouses-config
+data:
+  MODELS_URL: "http://models:8001"
+  LLM_GUARD_URL: "http://llm-guard:8002"
+  LLM_ENABLED: "true"
+  INJECTION_CLASSIFIER: "true"
+  AZURE_OPENAI_DEPLOYMENT: "gpt-4.1-mini"
