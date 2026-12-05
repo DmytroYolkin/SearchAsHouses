@@ -1,0 +1,7 @@
+# Only requirements.txt and llm_guard/ go into the image (#45).
+**/__pycache__
+**/*.pyc
+*.md
+llm_spike.py
+Dockerfile
+.dockerignore
