@@ -87,3 +87,9 @@ def test_bad_requests_are_refused(client):
     assert client.post("/hazards", json={"text": ""}).status_code == 422
     assert client.post("/candidates", json={"text": "toy", "k": 500}).status_code == 422
     assert client.post("/candidates", json={"k": 5}).status_code == 422
+
+
+def test_model_info_shows_the_bundle_tags(client):
+    info = client.get("/model-info").json()
+    assert info["bundle_version"] == "2" and info["tags"]["git_commit"] == "d11c50e"
+    assert info["labels"] == LABELS and info["alerts"] == 3

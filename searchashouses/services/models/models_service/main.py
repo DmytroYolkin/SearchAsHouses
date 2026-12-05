@@ -3,6 +3,7 @@
     POST /hazards     {"text": ...}           -> risk types with score, threshold, predicted
     POST /candidates  {"text": ..., "k": 20}  -> the k nearest alerts with their cosine score
     GET  /health                              -> status, bundle version, git commit, alert count
+    GET  /model-info                          -> bundle version, all bundle tags, labels (#46)
 
 The bundle folder comes from the env var BUNDLE_PATH and its registry version from
 BUNDLE_VERSION (set in the Docker image, #39, or the Kubernetes Deployment, #49).
@@ -44,6 +45,12 @@ def create_app(bundle: Bundle | None = None) -> FastAPI:
         loaded = app.state.bundle
         return {"status": "ok", "bundle_version": loaded.version,
                 "git_commit": loaded.tags.get("git_commit"), "alerts": loaded.index.ntotal}
+
+    @app.get("/model-info")
+    def model_info():
+        loaded = app.state.bundle
+        return {"bundle_version": loaded.version, "tags": loaded.tags, "labels": loaded.labels,
+                "alerts": loaded.index.ntotal}
 
     @app.post("/hazards")
     def hazards(body: TextIn):

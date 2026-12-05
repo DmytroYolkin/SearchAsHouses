@@ -1,0 +1,4 @@
+# Runtime packages of the gateway (#46): no models here, it calls the other two services.
+fastapi==0.165.0
+uvicorn==0.54.0
+httpx==0.29.0

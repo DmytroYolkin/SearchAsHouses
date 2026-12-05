@@ -15,8 +15,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY models_service ./models_service
+# The bundle first (it changes rarely), then the code: a code change does not copy 1 GB again.
 COPY bundle /bundle
+COPY models_service ./models_service
 ENV BUNDLE_PATH=/bundle
 
 # A non-root user: the service only reads the bundle.
