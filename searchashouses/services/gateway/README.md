@@ -29,3 +29,5 @@ docker run -d --name gateway --network sah -p 8000:8000 searchashouses-gateway:1
 curl -X POST localhost:8000/screen -H "Content-Type: application/json" -d @searchashouses/data/samples/listing_nl.json
 ```
 Measured (#46): the Dutch sample gets `possible_match` with SR/03331/26 (the recalled Flying Tiger xylophone), Choking 0.90 and an LLM note, in 1.95 s. Without the note it takes about 0.3 s. An office chair gets `no_match`. Image size 144 MB.
+
+Tests: `pytest searchashouses/tests/api` (#47). The models service and llm-guard are mocked with an httpx MockTransport. The tests cover a possible match, no match (no LLM call), `include_note: false`, llm-guard down, models down (503, degraded), and six 422 cases. CI runs them, because `pyproject.toml` points pytest at `searchashouses/tests`.
