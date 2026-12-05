@@ -19,9 +19,19 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000
-          env:
-            - {name: MODELS_URL, value: "http://models:8001"}
-            - {name: LLM_GUARD_URL, value: "http://llm-guard:8002"}
+          startupProbe: # the models load at start; allow up to 60 s
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe: # only send traffic when /health answers
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 10
+          livenessProbe: # restart the container when it stops answering
+            httpGet: {path: /health, port: 8000}
+            periodSeconds: 20
+            failureThreshold: 3
+          envFrom:
+            - configMapRef: {name: searchashouses-config}
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {cpu: 500m, memory: 256Mi}
