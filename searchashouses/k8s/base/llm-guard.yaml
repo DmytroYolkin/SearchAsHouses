@@ -32,6 +32,9 @@ spec:
           envFrom:
             - configMapRef: {name: searchashouses-config}
             - secretRef: {name: llm-guard-secrets, optional: true} # created from .env
+          env: # PyTorch: as many threads as the CPU limit, not one per host core (#143)
+            - {name: OMP_NUM_THREADS, value: "2"}
+            - {name: MKL_NUM_THREADS, value: "2"}
           resources:
             requests: {cpu: 250m, memory: 1Gi}
             limits: {cpu: "2", memory: 2Gi}
