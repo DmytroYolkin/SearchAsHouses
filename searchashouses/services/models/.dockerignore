@@ -1,7 +1,8 @@
-# Only requirements.txt, models_service/ and bundle/ go into the image (#39).
+# The base image (Dockerfile) needs only requirements.txt and models_service/ (#39, #48).
 **/__pycache__
 **/*.pyc
 *.md
+bundle
 fetch_bundle.py
-Dockerfile
+Dockerfile*
 .dockerignore

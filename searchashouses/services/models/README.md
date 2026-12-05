@@ -28,21 +28,20 @@ curl -X POST localhost:8001/candidates -H "Content-Type: application/json" -d '{
 ```
 Tests (from the repo root): `pytest searchashouses/tests/services/test_models.py`
 
-## Docker image (#39)
-The image holds the code and one registered bundle, so it always serves exactly that version.
+## Docker images (#39, #48)
+Two Dockerfiles, so the 1 GB bundle never goes to GHCR with the code:
+- `Dockerfile` builds the **base image**: python:3.11-slim, CPU torch, the code, no bundle (1.58 GB). CI builds it and pushes it to GHCR (`images.yml`).
+- `Dockerfile.bundle` builds on a base image and only adds one registered bundle in `/bundle` (2.58 GB in total). deploy.yml (#58) will build it with the bundle version that has `deploy_flag=true`.
+- `Dockerfile.bundle.dockerignore` sends only `bundle/` to that build. `.dockerignore` keeps `bundle/` out of the base build.
+
 ```bash
-# from searchashouses/ (needs an az login; downloads about 1 GB into the git-ignored services/models/bundle/)
+# from searchashouses/ (fetch_bundle.py needs an az login; it downloads about 1 GB into the git-ignored services/models/bundle/)
 python services/models/fetch_bundle.py --version 2
-docker build -t searchashouses-models:2 services/models
+docker build -t searchashouses-models-base:local services/models
+docker build -f services/models/Dockerfile.bundle -t searchashouses-models:2 services/models
 docker run --rm -p 8001:8001 searchashouses-models:2
 curl localhost:8001/health      # {"status":"ok","bundle_version":"2",...}
 ```
 - `fetch_bundle.py`: `ml_client.models.download`, then copies the folder that holds `bundle.json` to `bundle/` and writes `BUNDLE_VERSION.txt`.
-- `Dockerfile`:
-  - python:3.11-slim with the CPU-only torch of `requirements.txt` (the packages are their own layer, so a code change rebuilds in seconds)
-  - copies `models_service/` and `bundle/` (to `/bundle`)
-  - runs as the non-root user `app`
-  - works offline (`HF_HUB_OFFLINE`)
-  - reads `BUNDLE_VERSION` from the bundle at start
-- `.dockerignore`: only `requirements.txt`, `models_service/` and `bundle/` go into the build.
-- Image size 2.58 GB (torch ~0.8 GB, bundle 1 GB). Start-up about 16 s; about 970 MB of memory.
+- The image runs as the non-root user `app`, works offline (`HF_HUB_OFFLINE`), and reads `BUNDLE_VERSION` from the bundle at start.
+- Start-up about 16 s; about 970 MB of memory.

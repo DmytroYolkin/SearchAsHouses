@@ -1,0 +1,54 @@
+# Images (#48): build the three service images; on a push to main also push them to GHCR as
+#   ghcr.io/dmytroyolkin/searchashouses-<service>:<commit>
+# The models image is the base image WITHOUT a bundle; deploy.yml (#58) adds the bundle on top
+# (services/models/Dockerfile.bundle). The repo is public, so this uses pull_request (never
+# pull_request_target): a PR only builds, with a read-only token; only main can push.
+name: Images
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["searchashouses/services/**", ".github/workflows/images.yml"]
+  push:
+    branches: [main]
+    paths: ["searchashouses/services/**", ".github/workflows/images.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: image (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # used only by the push step, which runs only on main
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {service: gateway, folder: gateway}
+          - {service: models, folder: models}
+          - {service: llm-guard, folder: llm_guard}
+    env:
+      IMAGE: ghcr.io/dmytroyolkin/searchashouses-${{ matrix.service }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: docker build -t "$IMAGE" "searchashouses/services/${{ matrix.folder }}"
+
+      - name: Size
+        run: docker image ls "${IMAGE%:*}" --format "{{.Repository}}:{{.Tag}} {{.Size}}"
+
+      - name: Push to GHCR (main only)
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
+          echo "Pushed $IMAGE" >> "$GITHUB_STEP_SUMMARY"

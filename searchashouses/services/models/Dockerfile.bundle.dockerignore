@@ -1,0 +1,3 @@
+# Dockerfile.bundle only needs the downloaded bundle/ (#48).
+*
+!bundle

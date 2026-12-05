@@ -1,0 +1,9 @@
+# Models image WITH a bundle (#48): the base image + one registered searchashouses-bundle.
+# Download the bundle first (git-ignored), then build on the base image:
+#   python services/models/fetch_bundle.py --version 2                                  (from searchashouses/)
+#   docker build -f services/models/Dockerfile.bundle \
+#     --build-arg BASE=ghcr.io/dmytroyolkin/searchashouses-models:<commit> -t searchashouses-models:2 services/models
+# deploy.yml (#58) does the same with the bundle version that has deploy_flag true.
+ARG BASE=searchashouses-models-base:local
+FROM ${BASE}
+COPY bundle /bundle
