@@ -16,5 +16,9 @@ def test_component_spec_loads_and_matches_its_folder(spec):
     component = load_component(source=spec)  # fails on YAML or schema errors
     assert component.name == spec.parent.name
     assert (spec.parent / "src").is_dir()
+    # A parallel component (translate_nl_fr, #36) keeps its environment in its task.
+    parallel = component.type == "parallel"
+    environment = component.task.environment if parallel else component.environment
     # The SDK stores "azureml:train-cpu:1" without its "azureml:" prefix.
-    assert str(component.environment).removeprefix("azureml:") == "train-cpu:1"
+    expected = "translate-cpu:1" if spec.parent.name == "translate_nl_fr" else "train-cpu:1"
+    assert str(environment).removeprefix("azureml:") == expected

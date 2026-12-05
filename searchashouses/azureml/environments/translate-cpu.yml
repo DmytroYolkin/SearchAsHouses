@@ -1,0 +1,11 @@
+$schema: https://azuremlschemas.azureedge.net/latest/environment.schema.json
+# Environment of the translate_nl_fr parallel job (issue #36). Separate from train-cpu, so the
+# training steps keep their image (and their reuse) when this one changes.
+# A parallel job needs the Azure ML parallel-run packages (azureml-core, azureml-dataset-runtime,
+# mltable), as in Microsoft's parallel job examples; MarianMT needs sentencepiece (+ sacremoses).
+# Register (from searchashouses/): az ml environment create -f azureml/environments/translate-cpu.yml
+name: translate-cpu
+version: "1"
+description: torch (CPU), transformers + sentencepiece for MarianMT, and the parallel job packages (azureml-core, azureml-dataset-runtime, mltable) on Python 3.11.
+image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:20261122.v1
+conda_file: translate-cpu.conda.yml

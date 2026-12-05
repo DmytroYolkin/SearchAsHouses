@@ -1,0 +1,54 @@
+$schema: https://azuremlschemas.azureedge.net/latest/parallelComponent.schema.json
+# Issue #36. A parallel job: the alerts table is cut into mini-batches of about 300 KB (~200
+# alerts); every worker process loads the two translation models once (init) and translates
+# one mini-batch per run() call. Used by train_pipeline.yml between validate_alerts and
+# build_pairs (#37).
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h); with share 0.3 about 30-45 min of node time.
+type: parallel
+name: translate_nl_fr
+display_name: Translate alerts to NL and FR
+version: "1"
+description: >-
+  Translates the product type and description of a stable share of the alerts from English into
+  Dutch and French with HuggingFace MarianMT models (opus-mt-en-nl, opus-mt-en-fr), in mini-batches.
+
+inputs:
+  alerts:
+    type: mltable
+    description: Cleaned alerts from validate_alerts (read as a table, in mini-batches)
+  share:
+    type: number
+    default: 0.3
+    description: Share of the alerts that is translated (picked by a hash of the alert_id)
+  max_chars:
+    type: integer
+    default: 300
+    description: Descriptions are cut to this many characters before translation
+
+outputs:
+  translations:
+    type: uri_folder
+    description: one JSON line per alert {alert_id, translations {nl, fr}} (parallel_run_step.txt)
+
+input_data: ${{inputs.alerts}}
+mini_batch_size: "300kb"
+resources:
+  instance_count: 1  # the 6-vCPU family quota allows one D4s_v3 node
+max_concurrency_per_instance: 2  # 2 processes x 2 torch threads = the 4 vCPUs
+mini_batch_error_threshold: 0  # a failed mini-batch (after its retries) fails the step
+retry_settings:
+  max_retries: 2
+  timeout: 900  # seconds per mini-batch
+logging_level: INFO
+
+task:
+  type: run_function
+  code: ./src
+  entry_script: translate_nl_fr.py
+  environment: azureml:translate-cpu:1
+  program_arguments: >-
+    --share ${{inputs.share}}
+    --max-chars ${{inputs.max_chars}}
+    --threads 2
+    --batch-size 16
+  append_row_to: ${{outputs.translations}}
