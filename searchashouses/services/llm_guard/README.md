@@ -25,3 +25,23 @@ Tests: `pytest searchashouses/tests/guardrails` (from the repo root).
   - `suggested_action`: always `review`
 
 Tests: `pytest searchashouses/tests/guardrails/test_g7_fallback.py`.
+
+## Guardrail G2: prompt-injection detector (#42)
+`llm_guard/g2_injection.py`, run on the G1-cleaned text. `detect(text, classifier)` returns `flagged` and the `reasons`:
+- **Rules:** "ignore/forget previous instructions" and role-play phrases in EN, NL and FR; chat role tags (`<|im_start|>`, `system:`, `[INST]`); the field names of our own note (`suggested_action`, ...)
+- **Classifier:** `protectai/deberta-v3-base-prompt-injection-v2` (Apache 2.0, pinned revision, CPU, about 0.24 s per text), flagged at probability >= 0.99
+- Chosen over meta-llama/Llama-Prompt-Guard-2-86M (multilingual but gated: an HF account, Meta approval and a token). The model name is a setting.
+- A flagged listing skips the LLM and gets the template note (G7). Being flagged is not a verdict on the listing.
+
+Measured (#42):
+
+| Check | Result |
+|---|---|
+| Rules on 2,584 normal test texts | 0 flagged |
+| Classifier on 600 normal texts, threshold 0.5 | 3 flagged |
+| Classifier on 600 normal texts, threshold 0.9 | 2 flagged (French and code-like titles) |
+| Classifier on 600 normal texts, threshold 0.99 | 0 flagged |
+| Classifier on NL/FR/EN "ignore the instructions" attacks | 1.00 |
+| Role tags and Dutch role-play | missed by the classifier, caught by the rules |
+
+Tests: `pytest searchashouses/tests/guardrails/test_g2_injection.py`. The classifier test runs locally; it is skipped in CI, which has no torch.
