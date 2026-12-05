@@ -8,6 +8,13 @@ Writes the review note with the LLM behind guardrails G1-G8, with a template fal
 - `python services/llm_guard/llm_spike.py ollama granite4:3b [--cpu]`
 - `python services/llm_guard/llm_spike.py azure gpt-4.1-mini` (needs `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`)
 
+## Guardrails (package `llm_guard/`)
+| Guardrail | File | What |
+|---|---|---|
+| G1 input cleaning + PII removal (#40) | `g1_clean.py` | `clean(text)`: removes HTML (script/style blocks, tags, also tags hidden as entities), invisible and control characters; NFKC Unicode; e-mail -> `[email]`, Belgian/Dutch/French phone numbers -> `[phone]`; collapses whitespace; caps at 2,000 characters on a word boundary. Barcodes and model numbers stay. Returns the text and counts of what was removed (for G8), never the removed values |
+
+Tests: `pytest searchashouses/tests/guardrails` (from the repo root).
+
 ## Guardrail G7: template fallback (#41)
 `llm_guard/g7_fallback.py`:
 - `make_note(hazards, candidates, llm_note)` returns `(note, source)` with source `"llm"` or `"template"`. It uses the template when `LLM_ENABLED=false` (also `0`, `no`, `off`), when there is no LLM function, or when the LLM raises an error.

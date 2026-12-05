@@ -36,3 +36,6 @@ __pycache__/
 # hand-in zip and OS files
 *.zip
 .DS_Store
+
+# Downloaded model bundle for the models image (#39): large, never in git
+searchashouses/services/models/bundle/
