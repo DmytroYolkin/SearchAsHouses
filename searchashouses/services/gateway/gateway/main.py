@@ -65,6 +65,11 @@ class Candidate(BaseModel):
     category: str | None = None
     risk_types: list[str] = []
     publication_date: str | None = None
+    product: str | None = None  # alert details from the index references (#136)
+    brand: str | None = None
+    name: str | None = None
+    model: str | None = None
+    url: str | None = None  # the alert on the Safety Gate website
 
 
 class Hazard(BaseModel):

@@ -1,5 +1,5 @@
 $schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
-# Issue #23. Runs in the training pipeline after train_matcher (#30).
+# Issue #23. Runs in the training pipeline after train_matcher (#30). Alert details in #136.
 type: command
 name: build_index
 display_name: Build FAISS index
@@ -15,11 +15,14 @@ inputs:
   documents:
     type: uri_folder
     description: documents output of build_pairs (alerts.jsonl with alert_id and text)
+  alerts:
+    type: mltable
+    description: validated alerts of validate_alerts (product, brand, name, model, danger, url)
 
 outputs:
   index:
     type: uri_folder
-    description: alerts.faiss, alerts.jsonl (row -> alert_id, category, risk_types, date), index_config.json
+    description: alerts.faiss, alerts.jsonl (row -> alert_id, category, risk_types, date + alert details), index_config.json
 
 code: ./src
 environment: azureml:train-cpu:1
@@ -27,4 +30,5 @@ command: >-
   python build_index.py
   --matcher ${{inputs.matcher}}
   --documents ${{inputs.documents}}
+  --alerts ${{inputs.alerts}}
   --index ${{outputs.index}}

@@ -43,3 +43,21 @@ def test_an_alerts_own_text_returns_that_alert_first(tmp_path):
     assert loaded.ntotal == 3 and loaded_refs == references
     again = bi.search(loaded, loaded_refs, ["wooden xylophone"], fake_encode, k=1)
     assert again[0][0][0] == "A1"
+
+
+def test_references_carry_the_alert_details_in_index_order():
+    """#136: product, brand, name, model, danger and url from the validated alerts."""
+    alerts = [
+        {"alert_id": "A2", "product": "Charger", "brand": "Voltix", "name": None,
+         "model": "VX-2", "danger": "The charger can overheat.", "url": "https://example.org/a2",
+         "description": "not copied"},
+        {"alert_id": "A1", "product": "Xylophone", "brand": "Toyco", "name": "Music fun",
+         "model": "X1", "danger": "Small parts can come off.", "url": "https://example.org/a1"},
+    ]
+    references = bi.make_references(DOCUMENTS, alerts)
+    assert [r["alert_id"] for r in references] == ["A1", "A2", "A3"]  # = index rows
+    assert references[0]["danger"] == "Small parts can come off."
+    assert references[1]["brand"] == "Voltix" and references[1]["url"] == "https://example.org/a2"
+    assert references[0]["category"] == "Toys" and references[0]["risk_types"] == ["Choking"]
+    assert set(references[0]) == set(bi.REFERENCE_FIELDS) | set(bi.DETAIL_FIELDS)
+    assert references[2]["danger"] is None  # an alert without details keeps its reference
