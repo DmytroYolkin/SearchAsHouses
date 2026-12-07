@@ -1,5 +1,5 @@
 $schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
-# Issue #20 (skeleton from #18); translated views are added in #37.
+# Issue #20 (skeleton from #18); translated NL/FR views since #37.
 type: command
 name: build_pairs
 display_name: Build pairs
@@ -16,6 +16,10 @@ inputs:
   listings:
     type: uri_folder
     description: Data asset abo_listings (listings.jsonl, #15 and #16)
+  translations:
+    type: uri_folder
+    optional: true
+    description: Output of translate_nl_fr (#36); without it only English views are built
   test_days:
     type: integer
     default: 30
@@ -35,10 +39,10 @@ inputs:
 outputs:
   train:
     type: uri_folder
-    description: pairs.jsonl with anchor, positive, negative, alert_id, view
+    description: pairs.jsonl with anchor, positive, negative, alert_id, view, lang
   test:
     type: uri_folder
-    description: pairs.jsonl with query, alert_id (null for normal listings), label, view
+    description: pairs.jsonl with query, alert_id (null for normal listings), label, view, lang
   documents:
     type: uri_folder
     description: alerts.jsonl with the alert text for every alert (for build_index and evaluate)
@@ -56,3 +60,4 @@ command: >-
   --train ${{outputs.train}}
   --test ${{outputs.test}}
   --documents ${{outputs.documents}}
+  $[[--translations ${{inputs.translations}}]]

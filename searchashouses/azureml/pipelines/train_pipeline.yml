@@ -1,14 +1,15 @@
 $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 # The training pipeline (#30): raw alerts -> registered searchashouses-bundle.
-#   validate_alerts -> build_pairs -> train_hazard + train_matcher -> build_index -> evaluate
-#   -> register_bundle
+#   validate_alerts -> translate_nl_fr (parallel job, #36/#37) -> build_pairs
+#   -> train_hazard + train_matcher -> build_index -> evaluate -> register_bundle
 # Components come from this repo (not from registered versions), so the code that runs is the
 # code of the commit passed as git_commit. Unchanged steps are reused by Azure ML.
 # Run from searchashouses/ (train.yml does this in #32):
 #   az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit=$(git rev-parse HEAD)
 # A new data version: change both the asset path and its version string, e.g.
 #   --set inputs.alerts.path=azureml:safetygate_alerts:2 inputs.alerts_version=2
-# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h). Full run about 1.5 h (~$0.30); less with reuse.
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h). Full run about 2.5 h with translation (~$0.50);
+# less with reuse (an unchanged translate step with the same alerts is not run again).
 type: pipeline
 display_name: SearchAsHouses training pipeline
 experiment_name: train-pipeline
@@ -29,6 +30,7 @@ inputs:
   listings_version: "1"  # must match the version in listings.path
   git_commit: "unknown"  # must be replaced: register_bundle refuses a bundle without a commit
   matcher_max_pairs: 0  # 0 = all training pairs; a small number for a quick test run
+  translate_share: 0.3  # share of the alerts translated into NL and FR (#37)
 
 jobs:
   validate:
@@ -37,12 +39,22 @@ jobs:
     inputs:
       alerts: ${{parent.inputs.alerts}}
 
+  translate:
+    type: parallel
+    component: ../components/translate_nl_fr/component.yml
+    inputs:
+      alerts:
+        path: ${{parent.jobs.validate.outputs.validated}}
+        mode: direct  # a table, cut into mini-batches by the parallel job
+      share: ${{parent.inputs.translate_share}}
+
   pairs:
     type: command
     component: ../components/build_pairs/component.yml
     inputs:
       alerts: ${{parent.jobs.validate.outputs.validated}}
       listings: ${{parent.inputs.listings}}
+      translations: ${{parent.jobs.translate.outputs.translations}}
 
   hazard:
     type: command

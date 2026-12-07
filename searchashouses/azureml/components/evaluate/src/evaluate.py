@@ -2,7 +2,8 @@
 
 Matching (the test pairs of build_pairs: alert views + normal ABO listings):
     matcher + FAISS index, BM25 and barcode/brand match -> recall@10 (overall, per group and per
-    language), verdict threshold, precision, false flags per 1,000, language gap.
+    language), verdict threshold, precision, false flags per 1,000, language gap (on the alerts
+    that have queries in every language, #37).
 Risk types (the test alerts of the documents): hazard classifier vs TF-IDF + LR -> macro-F1,
     the gap and its bootstrap 95% interval.
 Deploy flag: true without a production bundle, else only with a higher matcher recall@10 and no
@@ -45,8 +46,19 @@ def retrieval_metrics(rows: list[dict], prefix: str) -> dict:
     out = {f"{prefix}_recall_at_10": m.recall_at_k(rows)}
     for group, value in m.recall_by_group(rows).items():
         out[f"{prefix}_recall_at_10_{group}"] = value
-    by_language = m.recall_by_group([{**r, "group": r["lang"]} for r in rows if r["alert_id"]])
-    out[f"{prefix}_language_gap"] = m.language_gap(by_language)
+    matches = [{**r, "group": r["lang"]} for r in rows if r["alert_id"]]
+    by_language = m.recall_by_group(matches)
+    for lang, value in by_language.items():
+        out[f"{prefix}_recall_at_10_lang_{lang}"] = value
+    # The gap compares the same alerts: only those with queries in every language (#37: only a
+    # share of the test alerts is translated). If there are none, all matches are used.
+    languages_of = {}
+    for r in matches:
+        languages_of.setdefault(r["alert_id"], set()).add(r["lang"])
+    common = {a for a, langs in languages_of.items() if langs == set(by_language)}
+    same_alerts = [r for r in matches if r["alert_id"] in common] or matches
+    out[f"{prefix}_language_gap"] = m.language_gap(m.recall_by_group(same_alerts))
+    out[f"{prefix}_language_gap_alerts"] = len(common)
     threshold, caught = m.verdict_threshold(rows)
     out[f"{prefix}_verdict_threshold"] = threshold
     out[f"{prefix}_caught_at_threshold"] = caught

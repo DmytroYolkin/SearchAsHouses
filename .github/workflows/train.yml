@@ -104,10 +104,12 @@ jobs:
           print(f"## Training run {os.environ['JOB_NAME']}")
           print(f"searchashouses-bundle version **{sys.argv[1]}**, commit `{os.environ['GITHUB_SHA'][:7]}`, "
                 f"matcher pairs {os.environ['MAX_PAIRS']} (0 = all), deploy flag **{report['deploy_flag']}**\n")
-          print("| Method | recall@10 | precision | false flags / 1,000 |")
-          print("|---|---|---|---|")
+          print("| Method | recall@10 | EN | NL | FR | language gap (points) | precision | false flags / 1,000 |")
+          print("|---|---|---|---|---|---|---|---|")
           for method in ("matcher", "bm25", "code"):
-              print(f"| {method} | {show(method + '_recall_at_10')} | {show(method + '_precision')} "
+              langs = " | ".join(show(f"{method}_recall_at_10_lang_{lang}") for lang in ("en", "nl", "fr"))
+              print(f"| {method} | {show(method + '_recall_at_10')} | {langs} "
+                    f"| {show(method + '_language_gap')} | {show(method + '_precision')} "
                     f"| {show(method + '_false_flags_per_1000')} |")
           print(f"\nHazard macro-F1 {show('hazard_macro_f1')} vs TF-IDF + LR {show('tfidf_macro_f1')} "
                 f"(gap {show('hazard_gap_points')} points, 95% interval {show('hazard_gap_low_points')} "

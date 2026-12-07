@@ -93,3 +93,45 @@ def test_build_end_to_end():
     assert {d["alert_id"]: d["split"] for d in documents}["RECENT"] == "test"
     assert len(documents) == len(alerts)
     assert stats["alerts_train"] == 8 and stats["test_normal_listings"] == 5
+
+
+def test_translated_views_keep_brand_and_model_and_drop_origin():
+    """#37: brand + translated product type + model, and the translated description."""
+    a = alert("A1", "11-01", brand="Flying Tiger", model="3033045")
+    nl = {"product": "Muziekspeelgoed", "description": "Houten xylofoon, gemaakt in China"}
+    assert bp.translated_views(a, nl, ORIGIN) == [
+        ("title", "Flying Tiger Muziekspeelgoed 3033045"),
+        ("description", "Houten xylofoon")]
+    assert bp.translated_views(a, {"product": None, "description": None}, ORIGIN) == [
+        ("title", "Flying Tiger Musical toy 3033045")]  # English product type as a fallback
+
+
+def test_translations_are_read_from_every_output_file(tmp_path):
+    (tmp_path / "parallel_run_step.txt").write_text(
+        '{"alert_id": "A1", "translations": '
+        '{"nl": {"product": "Speelgoed", "description": null}}}\n'
+        '{"alert_id": "A2", "translations": {}}\n\n', encoding="utf-8")
+    assert bp.read_translations(tmp_path) == {
+        "A1": {"nl": {"product": "Speelgoed", "description": None}}}
+    assert bp.read_translations(None) == {}
+
+
+def test_build_adds_one_language_to_train_and_both_to_test():
+    alerts = [alert(f"T{i}", f"0{1 + i % 8}-01", brand=f"Brand{i}") for i in range(8)]
+    alerts += [alert("RECENT", "11-20", brand="Peppa Pig")]
+    listings = [listing(f"L{i}", f"Wooden xylophone number {i}") for i in range(20)]
+    both = {"nl": {"product": "Muziekspeelgoed", "description": "Houten xylofoon met strips"},
+            "fr": {"product": "Jouet musical", "description": "Xylophone en bois avec lames"}}
+    translations = {"T0": both, "T1": both, "RECENT": both}
+    train, test, _, stats = bp.build(alerts, listings, test_days=30, max_listings=15,
+                                     normal_listings=5, seed=1, translations=translations)
+    for alert_id in ("T0", "T1"):
+        langs = {t["lang"] for t in train if t["alert_id"] == alert_id}
+        assert "en" in langs and len(langs) == 2  # English + one random translation
+    assert {t["lang"] for t in train if t["alert_id"] == "T2"} == {"en"}
+    recent = [t for t in test if t["alert_id"] == "RECENT"]
+    assert sorted({t["lang"] for t in recent}) == ["en", "fr", "nl"]
+    assert {t["query"] for t in recent if t["lang"] == "fr"} == {
+        "Peppa Pig Jouet musical", "Xylophone en bois avec lames"}
+    assert stats["test_queries_nl"] == 2 and stats["translated_alerts"] == 3
+    assert stats["train_triplets_nl"] + stats["train_triplets_fr"] == 4
