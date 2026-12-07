@@ -1,0 +1,17 @@
+# Packages of the translate-cpu environment (#36). Exact versions, checked together with
+# `pip install --dry-run` for Python 3.11 on Linux (pandas 1.5.3, numpy 1.26.4 come with them).
+name: translate-cpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cpu
+      - torch==2.15.0+cpu
+      - transformers==5.24.1
+      - sentencepiece==0.2.3
+      - sacremoses==0.2.0
+      - azureml-core==1.61.0.post4
+      - azureml-dataset-runtime[pandas,fuse]==1.62.0.post1
+      - mltable==1.7.0

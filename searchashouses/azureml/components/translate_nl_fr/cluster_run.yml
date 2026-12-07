@@ -1,0 +1,32 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Sample run of the translate_nl_fr parallel job on cpu-cluster (#36):
+#   validate_alerts -> translate_nl_fr (share 0.02 = about 240 alerts, both languages)
+# Run from searchashouses/:
+#   az ml job create -f azureml/components/translate_nl_fr/cluster_run.yml
+# Cost: a few minutes of cpu-cluster ($0.204/h), plus the first build of translate-cpu.
+type: pipeline
+display_name: translate_nl_fr sample run
+experiment_name: translate-nl-fr
+settings:
+  default_compute: azureml:cpu-cluster
+
+inputs:
+  alerts:
+    type: uri_folder
+    path: azureml:safetygate_alerts:1
+
+jobs:
+  validate:
+    type: command
+    component: ../validate_alerts/component.yml
+    inputs:
+      alerts: ${{parent.inputs.alerts}}
+
+  translate:
+    type: parallel
+    component: ./component.yml
+    inputs:
+      alerts:
+        path: ${{parent.jobs.validate.outputs.validated}}
+        mode: direct
+      share: 0.02
