@@ -1,0 +1,61 @@
+"""Trigger rules for the self-hosted runner on the laptop (#57).
+
+The repo is public. A job on the self-hosted runner runs on the laptop next to the k3d cluster,
+so it must never be started by a pull request: a fork could change the workflow and run its own
+code there. Every workflow with a self-hosted job may only use push, workflow_dispatch and
+schedule; no workflow may use pull_request_target (it runs fork code with the repo's secrets).
+"""
+
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]  # repo root
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+SAFE_TRIGGERS = {"push", "workflow_dispatch", "schedule"}
+
+
+def triggers(workflow: dict) -> set[str]:
+    """The event names of a workflow (YAML 1.1 reads the key `on` as True)."""
+    on = workflow.get("on", workflow.get(True))
+    if isinstance(on, str):
+        return {on}
+    return set(on or [])
+
+
+def self_hosted(job: dict) -> bool:
+    runs_on = job.get("runs-on", [])
+    labels = [runs_on] if isinstance(runs_on, str) else list(runs_on)
+    return "self-hosted" in labels
+
+
+def load(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_self_hosted_jobs_only_run_on_safe_triggers():
+    found = 0
+    for path in WORKFLOWS:
+        workflow = load(path)
+        if any(self_hosted(job) for job in workflow["jobs"].values()):
+            found += 1
+            assert triggers(workflow) <= SAFE_TRIGGERS, f"{path.name}: {triggers(workflow)}"
+    assert found >= 1  # runner-check.yml at least
+
+
+def test_no_workflow_uses_pull_request_target():
+    for path in WORKFLOWS:
+        assert "pull_request_target" not in triggers(load(path)), path.name
+
+
+def test_the_runner_check_needs_the_k8s_label_and_checks_out_no_code():
+    job = load(ROOT / ".github" / "workflows" / "runner-check.yml")["jobs"]["kubectl"]
+    assert job["runs-on"] == ["self-hosted", "k8s"]
+    assert not any("checkout" in step.get("uses", "") for step in job["steps"])
+    assert any("get nodes" in step.get("run", "") for step in job["steps"])
+
+
+def test_the_rules_catch_a_pull_request_trigger():
+    bad = {True: {"pull_request": None, "push": None},
+           "jobs": {"x": {"runs-on": ["self-hosted", "k8s"]}}}
+    assert self_hosted(bad["jobs"]["x"]) and not triggers(bad) <= SAFE_TRIGGERS

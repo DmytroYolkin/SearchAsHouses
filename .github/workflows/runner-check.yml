@@ -1,0 +1,29 @@
+# Check of the self-hosted runner on the laptop (issue #57): can a GitHub Actions job reach the
+# local k3d cluster? deploy.yml (#58) uses the same runner, because the cluster API listens on
+# 127.0.0.1 only (#2).
+# Safety (the repo is public): self-hosted runners may only run push, workflow_dispatch and
+# schedule jobs, never pull_request jobs (a fork could run its own code on the laptop); outside
+# contributors always need approval (Settings > Actions); the runner is started only while it is
+# needed (searchashouses/k8s/start_runner.ps1). This job checks out no code: it only runs kubectl.
+# tests/ci/test_self_hosted_runner.py checks these trigger rules for every workflow.
+name: Runner check
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/runner-check.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  kubectl:
+    runs-on: [self-hosted, k8s]
+    timeout-minutes: 5
+    steps:
+      - name: kubectl get nodes
+        shell: powershell
+        run: kubectl --context k3d-searchashouses get nodes
+      - name: Pods of the app
+        shell: powershell
+        run: kubectl --context k3d-searchashouses get pods -n searchashouses
