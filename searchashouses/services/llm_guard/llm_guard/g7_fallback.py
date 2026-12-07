@@ -1,9 +1,10 @@
 """Guardrail G7 (#41): the template fallback note.
 
 When the LLM is switched off (LLM_ENABLED=false), fails, times out, is blocked by the injection
-detector (G2) or gives an answer that breaks the schema (G4) or the citations (G5), the officer
-still gets a note. It has the same four fields as the LLM note and is filled only from facts the
-models produced: the predicted risk types and the candidate alerts with their scores.
+detector (G2) or gives an answer that breaks the schema (G4), the citations (G5) or the wording
+(G6), the officer still gets a note. It has the same four fields as the LLM note and is filled
+only from facts the models produced: the predicted risk types and the candidate alerts with their
+scores.
 It never decides anything: suggested_action is always "review" ("possible match, needs review").
 """
 

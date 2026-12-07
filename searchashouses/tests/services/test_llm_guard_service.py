@@ -68,6 +68,14 @@ def test_an_invented_citation_gives_the_template(monkeypatch):
     assert result["guardrails"]["fallback_reason"] == "CitationError"
 
 
+def test_a_legal_conclusion_gives_the_template(monkeypatch):
+    """G6 (#62): 'illegal' in the LLM note -> template note, reason WordingError."""
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    result = review(FakeLLM(answer(["SR/03331/26"], summary="Possible match; the toy is illegal.")))
+    assert result["source"] == "template"
+    assert result["guardrails"]["fallback_reason"] == "WordingError"
+
+
 def test_bad_json_gives_the_template_after_one_retry(monkeypatch):
     monkeypatch.setenv("LLM_ENABLED", "true")
     fake = FakeLLM("not json")
