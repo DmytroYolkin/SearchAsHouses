@@ -5,7 +5,8 @@
     GET  /health  -> status, whether the LLM and the injection classifier are on
 
 The chain for one listing:
-    G1 clean the text -> G2 injection check -> LLM with G4 schema check -> G5 citation check;
+    G1 clean the text -> G2 injection check -> LLM with G4 schema check -> G5 citation check
+    -> G6 wording check;
     G7 template note when the LLM is off, the listing is flagged, or any step fails.
 The "guardrails" part of the answer says what happened (counts and reasons, never the removed
 data), for logging (G8) and for the officer's page.
@@ -25,6 +26,7 @@ from llm_guard import g4_llm
 from llm_guard.g1_clean import clean
 from llm_guard.g2_injection import detect, load_classifier
 from llm_guard.g5_citations import check_citations
+from llm_guard.g6_wording import check_wording
 from llm_guard.g7_fallback import MAX_CITED, fallback_note, llm_enabled, make_note
 
 ALERT_FIELDS = ("alert_id", "score", "product", "brand", "name", "model", "risk_types",
@@ -80,10 +82,10 @@ def create_app(complete=None, classifier=None, load_models: bool = True) -> Fast
         else:
             problem = {}
 
-            def llm(hazards, cited):  # G4 (schema, one retry) then G5 (citations)
+            def llm(hazards, cited):  # G4 (schema, one retry), G5 (citations), G6 (wording)
                 try:
                     note = g4_llm.llm_note(cleaned.text, hazards, cited, app.state.complete)
-                    return check_citations(note, cited)
+                    return check_wording(check_citations(note, cited))
                 except Exception as error:
                     problem["reason"] = type(error).__name__
                     raise
