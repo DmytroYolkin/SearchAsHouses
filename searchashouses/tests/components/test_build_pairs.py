@@ -135,3 +135,18 @@ def test_build_adds_one_language_to_train_and_both_to_test():
         "Peppa Pig Jouet musical", "Xylophone en bois avec lames"}
     assert stats["test_queries_nl"] == 2 and stats["translated_alerts"] == 3
     assert stats["train_triplets_nl"] + stats["train_triplets_fr"] == 4
+
+
+def test_mlflow_only_inside_azure_ml(monkeypatch):
+    """#154: a laptop run (no MLFLOW_TRACKING_URI) must not call MLflow, even if it is installed."""
+    import types
+
+    calls = []
+    monkeypatch.setitem(sys.modules, "mlflow",
+                        types.SimpleNamespace(log_metrics=lambda m: calls.append(m)))
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    bp.log_metrics({"pairs": 3})
+    assert calls == []
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "azureml://example")
+    bp.log_metrics({"pairs": 3})
+    assert calls == [{"pairs": 3.0}]

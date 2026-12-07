@@ -93,3 +93,18 @@ def test_reads_and_writes_alerts_and_an_mltable_file(tmp_path):
     assert len(lines) == 2
     mltable = (target / "MLTable").read_text(encoding="utf-8")
     assert "file: ./alerts.jsonl" in mltable and "read_json_lines" in mltable
+
+
+def test_mlflow_only_inside_azure_ml(monkeypatch):
+    """#154: a laptop run (no MLFLOW_TRACKING_URI) must not call MLflow, even if it is installed."""
+    import types
+
+    calls = []
+    monkeypatch.setitem(sys.modules, "mlflow",
+                        types.SimpleNamespace(log_metrics=lambda m: calls.append(m)))
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    va.log_metrics({"alerts": 3})
+    assert calls == []
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "azureml://example")
+    va.log_metrics({"alerts": 3})
+    assert calls == [{"alerts": 3.0}]
