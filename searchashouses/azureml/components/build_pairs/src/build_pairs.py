@@ -21,6 +21,7 @@ recall@10 can be compared per language. Standard library only, so the unit tests
 import argparse
 import json
 import math
+import os
 import random
 import re
 from collections import defaultdict
@@ -279,11 +280,14 @@ def write_jsonl(records: list[dict], folder: Path, name: str) -> None:
 
 
 def log_metrics(stats: dict[str, int]) -> None:
-    """Log the counts to MLflow when it is installed (it is in the Azure ML environment)."""
-    try:
-        import mlflow
-    except ImportError:
+    """Log the counts to MLflow inside an Azure ML job only (#154).
+
+    Azure ML sets MLFLOW_TRACKING_URI in every job. On a laptop it is not set, and MLflow would
+    fall back to a local database store that needs extra packages, so nothing is logged then.
+    """
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
         return
+    import mlflow
     mlflow.log_metrics({k: float(v) for k, v in stats.items()})
 
 

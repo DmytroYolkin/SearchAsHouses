@@ -20,6 +20,7 @@ Every rule comes from notebooks/01_explore_alerts.ipynb (#17) and the decisions 
 
 import argparse
 import json
+import os
 import re
 from collections import Counter
 from collections.abc import Iterable
@@ -146,11 +147,14 @@ def write_mltable(alerts: list[dict], folder: Path) -> None:
 
 
 def log_metrics(stats: dict[str, int]) -> None:
-    """Log the counts to MLflow when it is installed (it is in the Azure ML environment)."""
-    try:
-        import mlflow
-    except ImportError:
+    """Log the counts to MLflow inside an Azure ML job only (#154).
+
+    Azure ML sets MLFLOW_TRACKING_URI in every job. On a laptop it is not set, and MLflow would
+    fall back to a local database store that needs extra packages, so nothing is logged then.
+    """
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
         return
+    import mlflow
     mlflow.log_metrics({k: float(v) for k, v in stats.items()})
 
 
