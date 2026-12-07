@@ -1,15 +1,21 @@
 """build_pairs component: (listing, alert) pairs for the matcher (issue #20; skeleton from #18).
 
-Inputs:  cleaned alerts (MLTable folder from validate_alerts), ABO listings (abo_listings).
+Inputs:  cleaned alerts (MLTable folder from validate_alerts), ABO listings (abo_listings),
+         optional: translations of translate_nl_fr (#36, one JSON line per alert).
 Outputs: train/pairs.jsonl      triplets (anchor = listing-like text, positive = alert text,
-                                negative = a similar ABO listing of another brand)
-         test/pairs.jsonl       queries: views of test alerts (label 1) + normal ABO listings
-                                (label 0, alert_id null) for the false-flag rate
+                                negative = a similar ABO listing of another brand, lang)
+         test/pairs.jsonl       queries: views of test alerts (label 1, lang en/nl/fr) + normal
+                                ABO listings (label 0, alert_id null) for the false-flag rate
          documents/alerts.jsonl the alert text for every alert (used by build_index, evaluate)
 
 There are no real listings of recalled products, so the "listing-like" texts are views of the
-alert itself: a seller-style title (brand name model) and the description. Translated views
-come in #37. Standard library only, so the unit tests also run in CI.
+alert itself: a seller-style title (brand name model) and the description.
+Translated views (#37): for a translated alert the Dutch/French title is brand + translated
+product type + model, and the description is the translated description. The positive stays
+the English alert text (the index holds English alerts), so the matcher learns to match across
+languages. Train: one language per translated alert (random, so the matcher gets both languages
+without doubling the training time). Test: every translated test alert in both languages, so
+recall@10 can be compared per language. Standard library only, so the unit tests also run in CI.
 """
 
 import argparse
@@ -81,6 +87,34 @@ def listing_views(alert: dict, pattern: re.Pattern) -> list[tuple[str, str]]:
     views = [("title", strip_origin(title, pattern)),
              ("description", strip_origin(alert.get("description"), pattern))]
     return [(kind, text) for kind, text in views if len(text.split()) >= 2]
+
+
+def translated_views(alert: dict, translation: dict, pattern: re.Pattern) -> list[tuple[str, str]]:
+    """Dutch or French listing-like texts: brand + translated product type + model, and the
+    translated description (missing parts are skipped like in listing_views)."""
+    product = translation.get("product") or alert.get("product") or alert.get("name")
+    title = " ".join(x for x in (alert.get("brand"), product, alert.get("model")) if x)
+    views = [("title", strip_origin(title, pattern)),
+             ("description", strip_origin(translation.get("description"), pattern))]
+    return [(kind, text) for kind, text in views if len(text.split()) >= 2]
+
+
+def read_translations(folder: Path | None) -> dict[str, dict]:
+    """alert_id -> {"nl": {...}, "fr": {...}} from every file of the translate_nl_fr output
+    (the parallel job writes one JSON line per alert; empty translations are skipped)."""
+    result = {}
+    if folder is None:
+        return result
+    for path in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                record = json.loads(line)
+                if record.get("translations"):
+                    result[record["alert_id"]] = record["translations"]
+    return result
 
 
 def tokens(text: str | None) -> set[str]:
@@ -157,8 +191,13 @@ def listing_text(listing: dict, pattern: re.Pattern) -> str:
     return strip_origin(" ".join(x for x in (listing.get("title"), description) if x), pattern)
 
 
-def build(alerts, listings, test_days=30, max_listings=30000, normal_listings=2000, seed=42):
-    """All outputs as lists of dicts, plus counts for MLflow."""
+def build(alerts, listings, test_days=30, max_listings=30000, normal_listings=2000, seed=42,
+          translations=None):
+    """All outputs as lists of dicts, plus counts for MLflow.
+
+    translations: alert_id -> {language: {"product", "description"}} (read_translations).
+    """
+    translations = translations or {}
     rng = random.Random(seed)
     pattern = origin_pattern({a["country_of_origin"] for a in alerts if a.get("country_of_origin")})
     train_alerts, test_alerts, moved = split_by_time(alerts, test_days)
@@ -192,13 +231,24 @@ def build(alerts, listings, test_days=30, max_listings=30000, normal_listings=20
             uses[index.texts[match]] += 1
             similar += 1
         negative = index.texts[match] if match is not None else rng.choice(index.texts)
-        for view, text in listing_views(alert, pattern):
+        views = [("en", view, text) for view, text in listing_views(alert, pattern)]
+        translated = translations.get(alert["alert_id"])
+        if translated:  # one language per alert (random): both languages, not double the time
+            lang = rng.choice(sorted(translated))
+            views += [(lang, view, text)
+                      for view, text in translated_views(alert, translated[lang], pattern)]
+        for lang, view, text in views:
             train.append({"anchor": text, "positive": text_of[alert["alert_id"]],
                           "negative": negative, "alert_id": alert["alert_id"], "view": view,
+                          "lang": lang,
                           "negative_source": "similar" if match is not None else "random"})
 
-    test = [{"query": text, "alert_id": a["alert_id"], "label": 1, "view": view}
+    test = [{"query": text, "alert_id": a["alert_id"], "label": 1, "view": view, "lang": "en"}
             for a in test_alerts for view, text in listing_views(a, pattern)]
+    test += [{"query": text, "alert_id": a["alert_id"], "label": 1, "view": view, "lang": lang}
+             for a in test_alerts for lang, translated in
+             sorted(translations.get(a["alert_id"], {}).items())
+             for view, text in translated_views(a, translated, pattern)]
     test += [{"query": listing_text(x, pattern), "alert_id": None, "label": 0, "view": "listing",
               "item_id": x["item_id"], "domain_name": x.get("domain_name")} for x in normal]
 
@@ -208,7 +258,11 @@ def build(alerts, listings, test_days=30, max_listings=30000, normal_listings=20
         "train_alerts_with_similar_negative": similar,
         "test_positive_queries": sum(t["label"] for t in test),
         "test_normal_listings": len(normal), "negative_pool": len(index.listings),
+        "translated_alerts": sum(a["alert_id"] in translations for a in alerts),
     }
+    for lang in ("nl", "fr"):
+        stats[f"train_triplets_{lang}"] = sum(t["lang"] == lang for t in train)
+        stats[f"test_queries_{lang}"] = sum(t.get("lang") == lang for t in test)
     return train, test, documents, stats
 
 
@@ -244,11 +298,14 @@ def main() -> None:
     parser.add_argument("--train", type=Path, required=True)
     parser.add_argument("--test", type=Path, required=True)
     parser.add_argument("--documents", type=Path, required=True)
+    parser.add_argument("--translations", type=Path, default=None,
+                        help="translate_nl_fr output (optional, #37)")
     args = parser.parse_args()
 
     train, test, documents, stats = build(
         read_jsonl(args.alerts / "alerts.jsonl"), read_jsonl(args.listings / "listings.jsonl"),
-        args.test_days, args.max_listings, args.normal_listings, args.seed)
+        args.test_days, args.max_listings, args.normal_listings, args.seed,
+        read_translations(args.translations))
     write_jsonl(train, args.train, "pairs.jsonl")
     write_jsonl(test, args.test, "pairs.jsonl")
     write_jsonl(documents, args.documents, "alerts.jsonl")

@@ -106,3 +106,19 @@ def test_evaluate_rows_groups_and_retrieval_metrics():
     assert report["matcher_false_flags_per_1000"] == 1000.0  # the normal listing (0.65) flagged
     assert ev.encode_labels(["Chemical", "Unknown risk"], ["Chemical", "Health risk / other"],
                             {"Chemical": "Chemical"}) == [1, 1]
+
+
+def test_language_gap_uses_the_alerts_that_exist_in_every_language():
+    """#37: only a share of the test alerts is translated; English has all of them."""
+    import evaluate as ev
+
+    pairs = [{"query": "e1", "alert_id": "A1", "label": 1, "view": "title"},
+             {"query": "e2", "alert_id": "A2", "label": 1, "view": "title"},  # English only
+             {"query": "n1", "alert_id": "A1", "label": 1, "view": "title", "lang": "nl"},
+             {"query": "f1", "alert_id": "A1", "label": 1, "view": "title", "lang": "fr"}]
+    results = [[("A1", 0.9)], [("A7", 0.9)], [("A1", 0.8)], [("A1", 0.7)]]
+    report = ev.retrieval_metrics(ev.to_rows(pairs, results), "matcher")
+    assert report["matcher_recall_at_10_lang_en"] == 0.5  # A2 is missed
+    assert report["matcher_recall_at_10_lang_nl"] == 1.0
+    assert report["matcher_language_gap"] == 0.0  # on A1 only: found in all three languages
+    assert report["matcher_language_gap_alerts"] == 1
