@@ -122,3 +122,35 @@ def test_language_gap_uses_the_alerts_that_exist_in_every_language():
     assert report["matcher_recall_at_10_lang_nl"] == 1.0
     assert report["matcher_language_gap"] == 0.0  # on A1 only: found in all three languages
     assert report["matcher_language_gap_alerts"] == 1
+
+
+def test_flag_rate_per_group():
+    """#72: share of each group's rows with a best score >= the threshold."""
+    rates = m.flag_rate_by_group(ROWS, 0.7)
+    assert rates == {"en": 1.0, "nl": 0.5, "listing": 0.25}
+
+
+def test_country_metrics_group_small_countries_and_name_the_largest_gap():
+    """#72: recall@10 and flag rate per origin country; < min_alerts test alerts -> other."""
+    import evaluate as ev
+
+    alerts = [{"alert_id": "C1", "country_of_origin": "People's Republic of China"},
+              {"alert_id": "C2", "country_of_origin": "People's Republic of China"},
+              {"alert_id": "G1", "country_of_origin": "Germany"},
+              {"alert_id": "U1", "country_of_origin": None}]
+    rows = [row("C1", "en-title", ("C1", 0.9)), row("C1", "nl-title", ("C1", 0.6)),
+            row("C2", "en-title", ("C2", 0.8)),
+            row("G1", "en-title", ("X1", 0.4)),  # missed, not flagged
+            row("U1", "en-title", ("U1", 0.75)),
+            row(None, "listing", ("C1", 0.95))]  # normal listings have no country
+    out, table = ev.country_metrics(rows, alerts, 0.7, min_alerts=2)
+    assert set(table) == {"People's Republic of China", "other", "unknown",
+                          "largest_recall_at_10_gap", "largest_flag_rate_gap"}
+    assert out["matcher_country_alerts_people_s_republic_of_china"] == 2
+    assert out["matcher_country_recall_at_10_people_s_republic_of_china"] == 1.0
+    assert out["matcher_country_flag_rate_people_s_republic_of_china"] == 2 / 3
+    assert out["matcher_country_recall_at_10_other"] == 0.0  # Germany has only 1 alert
+    assert out["matcher_country_flag_rate_unknown"] == 1.0
+    assert out["matcher_country_recall_at_10_gap"] == 100.0
+    assert table["largest_flag_rate_gap"] == {"low": "other", "high": "unknown", "points": 100.0}
+    assert ev.country_slug("Türkiye") == "t_rkiye"

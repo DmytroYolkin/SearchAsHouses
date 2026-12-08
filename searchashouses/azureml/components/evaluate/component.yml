@@ -36,7 +36,9 @@ inputs:
 outputs:
   report:
     type: uri_folder
-    description: metrics.json (all metrics) and deploy.json (deploy flag, verdict threshold)
+    description: >-
+      metrics.json (all metrics), deploy.json (deploy flag, verdict threshold) and country.json
+      (recall@10 and flag rate per origin country, #72)
 
 code: ./src
 environment: azureml:train-cpu:1

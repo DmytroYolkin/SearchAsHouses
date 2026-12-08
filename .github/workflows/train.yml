@@ -114,6 +114,17 @@ jobs:
           print(f"\nHazard macro-F1 {show('hazard_macro_f1')} vs TF-IDF + LR {show('tfidf_macro_f1')} "
                 f"(gap {show('hazard_gap_points')} points, 95% interval {show('hazard_gap_low_points')} "
                 f"to {show('hazard_gap_high_points')})")
+          for path in glob.glob("out/**/country.json", recursive=True)[:1]:  # #72
+              table = json.load(open(path))
+              print("\n| Origin country (matcher) | test alerts | recall@10 | flag rate |")
+              print("|---|---|---|---|")
+              for name, row in table.items():
+                  if not name.startswith("largest_"):
+                      rate = "n/a" if row["flag_rate"] is None else f"{row['flag_rate']:.3f}"
+                      print(f"| {name} | {row['alerts']} | {row['recall_at_10']:.3f} | {rate} |")
+              gap = table.get("largest_recall_at_10_gap")
+              if gap:
+                  print(f"\nLargest recall gap: {gap['low']} vs {gap['high']}, {gap['points']:.1f} points")
           EOF
 
       - name: Cancel the Azure job if this run was cancelled

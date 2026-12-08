@@ -3,13 +3,15 @@
 Matching (the test pairs of build_pairs: alert views + normal ABO listings):
     matcher + FAISS index, BM25 and barcode/brand match -> recall@10 (overall, per group and per
     language), verdict threshold, precision, false flags per 1,000, language gap (on the alerts
-    that have queries in every language, #37).
+    that have queries in every language, #37). For the matcher also recall@10 and flag rate per
+    origin country of the alert (#72, fairness check; table in country.json).
 Risk types (the test alerts of the documents): hazard classifier vs TF-IDF + LR -> macro-F1,
     the gap and its bootstrap 95% interval.
 Deploy flag: true without a production bundle, else only with a higher matcher recall@10 and no
     lower precision (metrics.deploy_flag).
 
-Outputs (report folder): metrics.json (everything) and deploy.json (flag, verdict threshold).
+Outputs (report folder): metrics.json (everything), deploy.json (flag, verdict threshold) and
+country.json (#72).
 Inside Azure ML every number also goes to MLflow.
 """
 
@@ -17,12 +19,14 @@ import argparse
 import json
 import os
 import random
+import re
 from pathlib import Path
 
 import baselines as bl
 import metrics as m
 
 VAL_SHARE, SEED = 0.15, 42  # the same validation rule as train_hazard, for the TF-IDF thresholds
+MIN_COUNTRY_ALERTS = 10  # origin countries with fewer test alerts are grouped as "other" (#72)
 
 
 def read_jsonl(path: Path) -> list[dict]:
@@ -66,6 +70,55 @@ def retrieval_metrics(rows: list[dict], prefix: str) -> dict:
         out[f"{prefix}_precision"] = m.precision_at(rows, threshold)
         out[f"{prefix}_false_flags_per_1000"] = m.false_flags_per_1000(rows, threshold)
     return out
+
+
+def country_slug(name: str) -> str:
+    """Metric name part for MLflow: "People's Republic of China" -> people_s_republic_of_china."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def country_metrics(rows: list[dict], alerts: list[dict], threshold, prefix: str = "matcher",
+                    min_alerts: int = MIN_COUNTRY_ALERTS) -> tuple[dict, dict]:
+    """recall@10 and flag rate per origin country of the right alert (#72).
+
+    Only the match rows count (normal listings have no origin country). A country keeps its
+    name when it has at least `min_alerts` test alerts; smaller ones become "other", alerts
+    without a country "unknown". Flag rate = share of the country's queries flagged at the
+    verdict threshold. Returns the flat MLflow metrics and a table for country.json.
+    """
+    origin = {a["alert_id"]: (a.get("country_of_origin") or "").strip() for a in alerts}
+    matches = [r for r in rows if r["alert_id"]]
+    alerts_of = {}
+    for r in matches:
+        alerts_of.setdefault(origin.get(r["alert_id"]) or "unknown", set()).add(r["alert_id"])
+
+    def group(row):
+        country = origin.get(row["alert_id"]) or "unknown"
+        return country if country == "unknown" or len(alerts_of[country]) >= min_alerts \
+            else "other"
+
+    grouped = [{**r, "group": group(r)} for r in matches]
+    recall = m.recall_by_group(grouped)
+    flags = m.flag_rate_by_group(grouped, threshold) if threshold is not None else {}
+    countries = {g: {"alerts": len({r["alert_id"] for r in grouped if r["group"] == g}),
+                     "queries": sum(1 for r in grouped if r["group"] == g),
+                     "recall_at_10": recall[g], "flag_rate": flags.get(g)} for g in recall}
+    countries = dict(sorted(countries.items(), key=lambda item: -item[1]["alerts"]))  # big first
+    out, table = {}, dict(countries)
+    for g, row in countries.items():
+        slug = country_slug(g)
+        out[f"{prefix}_country_alerts_{slug}"] = row["alerts"]
+        out[f"{prefix}_country_recall_at_10_{slug}"] = row["recall_at_10"]
+        if row["flag_rate"] is not None:
+            out[f"{prefix}_country_flag_rate_{slug}"] = row["flag_rate"]
+    for metric in ("recall_at_10", "flag_rate"):
+        values = {g: row[metric] for g, row in countries.items() if row[metric] is not None}
+        if len(values) >= 2:
+            low, high = min(values, key=values.get), max(values, key=values.get)
+            out[f"{prefix}_country_{metric}_gap"] = 100 * (values[high] - values[low])
+            table[f"largest_{metric}_gap"] = {"low": low, "high": high,
+                                               "points": 100 * (values[high] - values[low])}
+    return out, table
 
 
 def encode_labels(risk_types: list[str], labels: list[str], label_map: dict) -> list[int]:
@@ -169,6 +222,9 @@ def main() -> None:
     report = {}
     matcher = to_rows(test_pairs, matcher_results(Path(args.matcher), Path(args.index), queries))
     report.update(retrieval_metrics(matcher, "matcher"))
+    by_country, country_table = country_metrics(matcher, alerts,
+                                                report["matcher_verdict_threshold"])
+    report.update(by_country)
     report.update(retrieval_metrics(to_rows(test_pairs, bl.bm25_rank(queries, documents)), "bm25"))
     codes = [[(a, 1.0) for a in found] for found in bl.code_match(queries, alerts)]
     report.update(retrieval_metrics(to_rows(test_pairs, codes), "code"))
@@ -190,10 +246,12 @@ def main() -> None:
     (out / "deploy.json").write_text(json.dumps(
         {"deploy": deploy, "verdict_threshold": report["matcher_verdict_threshold"],
          "production_found": production is not None}, indent=2), encoding="utf-8")
+    (out / "country.json").write_text(json.dumps(country_table, indent=2), encoding="utf-8")
     if os.environ.get("MLFLOW_TRACKING_URI"):  # set by Azure ML inside a job
         import mlflow
 
         mlflow.log_metrics({k: float(v) for k, v in report.items() if v is not None})
+        mlflow.log_dict(country_table, "country.json")
     print(json.dumps(report, indent=2))
 
 
