@@ -258,6 +258,25 @@ def hazard_metrics(documents: list[dict], hazard_dir: Path) -> dict:
             "hazard_test_alerts": len(test)}
 
 
+def feedback_metrics(decisions: list[dict]) -> dict:
+    """Officer decisions (#67) on screenings of the deployed bundles: the results in practice.
+
+    The export has no listing text, so the decisions cannot be test queries for the new matcher;
+    they show how the bundles in production did. officer_precision = confirmed / (confirmed +
+    not a match) over possible matches; missed = a match the officer confirmed on a no_match.
+    """
+    judged = [d for d in decisions
+              if d["verdict"] == "possible_match" and d["decision"] != "needs_more_info"]
+    confirmed = sum(d["decision"] == "confirmed_match" for d in judged)
+    return {"feedback_decisions": len(decisions),
+            "feedback_confirmed": sum(d["decision"] == "confirmed_match" for d in decisions),
+            "feedback_not_a_match": sum(d["decision"] == "not_a_match" for d in decisions),
+            "feedback_needs_more_info": sum(d["decision"] == "needs_more_info" for d in decisions),
+            "feedback_officer_precision": confirmed / len(judged) if judged else None,
+            "feedback_missed_matches": sum(d["decision"] == "confirmed_match"
+                                           and d["verdict"] == "no_match" for d in decisions)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--matcher", required=True, help="train_matcher model folder")
@@ -267,6 +286,7 @@ def main() -> None:
     parser.add_argument("--documents", required=True, help="build_pairs documents folder")
     parser.add_argument("--alerts", required=True, help="validate_alerts output (alerts.jsonl)")
     parser.add_argument("--production", default=None, help="production bundle folder (#59)")
+    parser.add_argument("--feedback", default=None, help="officer_feedback folder (#67)")
     parser.add_argument("--report", required=True, help="output folder")
     args = parser.parse_args()
 
@@ -291,6 +311,8 @@ def main() -> None:
         matcher_dir = bundle_root(Path(args.production)) / "matcher"
         production_rows = to_rows(test_pairs, production_results(matcher_dir, documents, queries))
     report.update(compare_with_production(report, production_rows))
+    if args.feedback:  # train.yml passes the newest officer_feedback version (#67)
+        report.update(feedback_metrics(read_jsonl(Path(args.feedback) / "decisions.jsonl")))
     deploy = bool(report["deploy_flag"])
 
     out = Path(args.report)

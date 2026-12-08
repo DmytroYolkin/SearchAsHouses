@@ -1,0 +1,65 @@
+# Export officer feedback (issue #67): the officer decisions in Postgres (local cluster) become
+# the next version of the data asset officer_feedback, which train.yml passes to evaluate.
+# Runs on the self-hosted runner on the laptop (#57): only it can reach the cluster. Safety
+# (public repo): workflow_dispatch only, never pull_request; the runner is online only while
+# needed. The SQL runs inside the postgres pod (kubectl exec), so no database password is used;
+# the export holds IDs, scores and decisions only (no listing text, no officer comments).
+name: Export officer feedback
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # OIDC login to Azure (#1), to register the data asset
+
+concurrency:
+  group: export-feedback
+  cancel-in-progress: false
+
+env:
+  # For azureml/setup/azure_config.py (no .env in the runner's checkout). Only the ID is secret.
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_RESOURCE_GROUP: rg-searchashouses
+  AZUREML_WORKSPACE: mlw-searchashouses
+  AZURE_LOCATION: swedencentral
+  # Keep this job's az login apart from the laptop user's own login.
+  AZURE_CONFIG_DIR: ${{ github.workspace }}/../azure-config-export
+
+jobs:
+  export:
+    runs-on: [self-hosted, k8s]
+    environment: azure-ml
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+        working-directory: searchashouses
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install the Azure ML SDK (for register.py)
+        run: python -m pip install --quiet -r azureml/setup/requirements.txt
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Export the decisions from postgres (production namespace)
+        run: |
+          python ingest/export_feedback.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Register the next officer_feedback version
+        run: |
+          $out = python ingest/register.py officer_feedback 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Output $out; exit $LASTEXITCODE }
+          $line = ($out -split "`n" | Where-Object { $_ -match "officer_feedback|nothing registered" } | Select-Object -Last 1)
+          Write-Output $line
+          @("## Officer feedback", "", $line) | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY

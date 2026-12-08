@@ -53,3 +53,12 @@ def test_deploy_starts_only_with_the_deploy_flag():
     assert "Deploy skipped" in step["run"]
     assert WORKFLOW["permissions"]["actions"] == "write"
     assert "DEPLOY_FLAG=" in STEPS["Metrics table in the run summary"]["run"]
+
+
+def test_evaluate_gets_the_newest_officer_feedback():
+    # #67: the newest officer_feedback version goes to evaluate like the production bundle.
+    find = STEPS["Find the production bundle"]["run"]
+    assert "az ml data list -n officer_feedback" in find and "FEEDBACK=" in find
+    submit = STEPS["Submit the training pipeline"]["run"]
+    assert "jobs.evaluate.inputs.feedback.path=azureml:officer_feedback:$FEEDBACK" in submit
+    assert "feedback_officer_precision" in STEPS["Metrics table in the run summary"]["run"]

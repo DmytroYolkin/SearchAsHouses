@@ -91,8 +91,8 @@ def test_every_description_can_be_filled_from_its_tags():
         "abo_listings": {"pull_date": "d", "listings": "1", "products": "1"},
         "abo_photos": {"pull_date": "d", "products": "1", "image_files": "1"},
     }
-    for name, source in register.SOURCES.items():
-        assert "CC" in source.about.format(**examples[name])  # the licence is in the credit
+    for name, example in examples.items():  # public sources; officer_feedback is our own (#67)
+        assert "CC" in register.SOURCES[name].about.format(**example)  # licence in the credit
 
 
 class Version:
@@ -122,3 +122,20 @@ def test_a_weekly_pull_without_new_alerts_is_not_registered(tmp_path, monkeypatc
     monkeypatch.setattr(sys, "argv", ["register.py", "safetygate"])
     register.main()
     assert "no new alerts" in capsys.readouterr().out
+
+
+def test_feedback_tags_come_from_export_json(tmp_path):
+    # #67: officer_feedback is registered from export_feedback.py's export.json; a pull with the
+    # same last decision as the newest version is skipped (unchanged_tag).
+    pull = tmp_path / "2026-12-08T1924"
+    pull.mkdir()
+    (pull / "export.json").write_text(json.dumps({
+        "exported_at": "2026-12-08T19:24:41+00:00", "decisions": 6, "confirmed_match": 4,
+        "not_a_match": 1, "needs_more_info": 1, "screenings": 6, "last_decision_id": 6,
+        "bundle_versions": ["2", "4"]}), encoding="utf-8")
+    tags = register.summarize_feedback(pull)
+    assert tags["decisions"] == "6" and tags["bundle_versions"] == "2,4"
+    assert tags["pull_date"] == "2026-12-08T1924"
+    source = register.SOURCES["officer_feedback"]
+    assert source.unchanged_tag == "last_decision_id" and source.datastore == "listings"
+    assert "{decisions}" in source.about and source.about.format(**tags)

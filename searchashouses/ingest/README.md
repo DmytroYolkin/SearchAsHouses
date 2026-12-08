@@ -28,7 +28,7 @@ Uploads one local pull to its datastore and registers it as the next version of 
 
 Needs `az login`, the filled `.env` and `pip install -r azureml/setup/requirements.txt`.
 
-Run: `python ingest/register.py [safetygate|abo_listings|abo_photos] [--pull-date YYYY-MM-DD]` (default: the newest pull)
+Run: `python ingest/register.py [safetygate|abo_listings|abo_photos|officer_feedback] [--pull-date YYYY-MM-DD]` (default: the newest pull)
 Check: `az ml data show -n <data asset> --version 1`. Test: `pytest tests/ingest/test_register.py`.
 
 A weekly Safety Gate pull with `new_alerts` 0 in `pull.json` is not registered ("no new alerts"); otherwise the version gets the extra tag `new_alerts`. `python ingest/register.py --fetch-base FILE` downloads `alerts.jsonl` of the newest `safetygate_alerts` version and prints `since=<its last alert date>`.
@@ -51,3 +51,11 @@ Run: `python ingest/abo.py` (options: `--photos 5000`, `--seed 42`, `--download-
 4. With `--download-photos`: downloads those photos (8 at a time, skipping files already there) into `data/raw/abo/<pull date>/images/`.
 
 Test: `pytest tests/ingest/test_abo.py`.
+
+## export_feedback.py (#67)
+Officer decisions (POST /feedback, #56) -> data asset `officer_feedback`, so the next training run can report them.
+1. `python ingest/export_feedback.py [--namespace searchashouses]` runs one SQL query inside the postgres pod (`kubectl exec postgres-0 -- psql`, the pod's own user; no password leaves the cluster) and writes `data/raw/officer_feedback/<UTC time>/decisions.jsonl` + `export.json` (counts).
+2. `python ingest/register.py officer_feedback` uploads them to the `listings` datastore (`officer_feedback/<UTC time>/`) as the next version; skipped when the newest version already has the same last decision.
+
+One record per decision: decision_id, decided_at, decision, matched_alert_id, risk_types, has_comment, screening_id, listing_id, screened_at, verdict, top_score, verdict_threshold, top_alerts, bundle_version, git_commit. Not exported: the officer's comment (free text, may hold personal data). Screenings never store listing text (#55), so the decisions cannot become training pairs yet; evaluate reports them as `feedback_*` metrics (officer precision of possible matches, missed matches).
+On GitHub: Actions > Export officer feedback (`export-feedback.yml`, self-hosted runner, workflow_dispatch only). Tests: `pytest tests/ingest/test_export_feedback.py`.

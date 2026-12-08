@@ -78,6 +78,11 @@ jobs:
             echo "PRODUCTION_PATH=azureml://datastores/${path#*/datastores/}" >> "$GITHUB_ENV"
           fi
           echo "Production bundle: ${prod:-none}"
+          # Officer decisions exported from the cluster (#67): evaluate reports them.
+          fb=$(az ml data list -n officer_feedback \
+            --query "max_by([], &to_number(version)).version" -o tsv 2> /dev/null || true)
+          echo "FEEDBACK=$fb" >> "$GITHUB_ENV"
+          echo "Officer feedback: ${fb:-none}"
 
       - name: Submit the training pipeline
         run: |
@@ -87,6 +92,10 @@ jobs:
           if [ -n "$PRODUCTION_PATH" ]; then
             production=(jobs.evaluate.inputs.production.type=uri_folder
                         "jobs.evaluate.inputs.production.path=$PRODUCTION_PATH")
+          fi
+          if [ -n "$FEEDBACK" ]; then  # #67: same way as the production bundle
+            production+=(jobs.evaluate.inputs.feedback.type=uri_folder
+                         "jobs.evaluate.inputs.feedback.path=azureml:officer_feedback:$FEEDBACK")
           fi
           job=$(az ml job create -f "$PIPELINE" --query name -o tsv --only-show-errors \
             --set inputs.git_commit="$GITHUB_SHA" inputs.matcher_max_pairs="$MAX_PAIRS" \
@@ -140,6 +149,10 @@ jobs:
               print(f"Production bundle {os.environ['PRODUCTION']} on the same test set: recall@10 "
                     f"{show('production_recall_at_10')} (new {show('matcher_recall_at_10')}), precision "
                     f"{show('production_precision')} (new {show('matcher_precision')})\n")
+          if "feedback_decisions" in report:  # #67: officer decisions on the deployed bundles
+              print(f"Officer feedback version {os.environ['FEEDBACK']}: {report['feedback_decisions']} "
+                    f"decisions, officer precision {show('feedback_officer_precision')}, missed matches "
+                    f"{report['feedback_missed_matches']}\n")
           with open(os.environ["GITHUB_ENV"], "a") as env:  # for the deploy step
               env.write(f"BUNDLE={sys.argv[1]}\nDEPLOY_FLAG={report['deploy_flag']}\n")
           print("| Method | recall@10 | EN | NL | FR | language gap (points) | precision | false flags / 1,000 |")
