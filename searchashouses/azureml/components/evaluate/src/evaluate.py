@@ -7,8 +7,9 @@ Matching (the test pairs of build_pairs: alert views + normal ABO listings):
     origin country of the alert (#72, fairness check; table in country.json).
 Risk types (the test alerts of the documents): hazard classifier vs TF-IDF + LR -> macro-F1,
     the gap and its bootstrap 95% interval.
-Deploy flag: true without a production bundle, else only with a higher matcher recall@10 and no
-    lower precision (metrics.deploy_flag).
+Deploy flag (#59): true without a production bundle. Otherwise the production matcher is scored
+    on the same test queries and alerts, and the flag is true only with a higher matcher recall@10
+    and no lower precision (metrics.deploy_flag).
 
 Outputs (report folder): metrics.json (everything), deploy.json (flag, verdict threshold) and
 country.json (#72).
@@ -144,6 +145,61 @@ def matcher_results(matcher_dir: Path, index_dir: Path, queries: list[str], k: i
             for row, score in zip(rows, scores)]
 
 
+def bundle_root(folder: Path) -> Path:
+    """The folder of a registered bundle that holds bundle.json (a mount may nest it)."""
+    manifests = list(folder.rglob("bundle.json"))
+    if len(manifests) != 1:
+        raise SystemExit(f"production: expected one bundle.json, found {len(manifests)}")
+    return manifests[0].parent
+
+
+def production_results(matcher_dir: Path, documents: list[dict], queries: list[str],
+                       k: int = 10):
+    """Top k (alert_id, cosine) per query for the production matcher (#59).
+
+    The production bundle's own index is not used: it may hold another set of alerts (an older
+    data version). The production matcher encodes this run's alert texts into an exact index
+    instead, so both matchers search the same alerts with the same queries: only the model differs.
+    """
+    import faiss
+    import numpy as np
+    from sentence_transformers import SentenceTransformer
+
+    model = SentenceTransformer(str(matcher_dir), device="cpu")
+
+    def encode(texts):
+        return np.asarray(model.encode(texts, batch_size=64, normalize_embeddings=True),
+                          dtype="float32")
+
+    vectors = encode([d["text"] for d in documents])
+    index = faiss.IndexFlatIP(vectors.shape[1])
+    index.add(vectors)
+    scores, rows = index.search(encode(queries), k)
+    return [[(documents[r]["alert_id"], float(s)) for r, s in zip(row, score) if r >= 0]
+            for row, score in zip(rows, scores)]
+
+
+def compare_with_production(report: dict, production_rows: list[dict] | None) -> dict:
+    """Deploy flag (#59): the new matcher against the production matcher on the same test rows.
+
+    No production bundle -> flag 1. Otherwise the production matcher gets the same metrics
+    (its own verdict threshold) and the flag needs a higher recall@10 and no lower precision.
+    Returns the production_* headline metrics and deploy_flag (0/1).
+    """
+    candidate = {"recall_at_10": report["matcher_recall_at_10"],
+                 "precision": report.get("matcher_precision")}
+    if production_rows is None:
+        return {"deploy_flag": int(m.deploy_flag(candidate, None))}
+    scored = retrieval_metrics(production_rows, "production")
+    out = {key: scored.get(key) for key in (
+        "production_recall_at_10", "production_precision", "production_false_flags_per_1000",
+        "production_verdict_threshold")}
+    previous = {"recall_at_10": out["production_recall_at_10"],
+                "precision": out["production_precision"]}
+    out["deploy_flag"] = int(m.deploy_flag(candidate, previous))
+    return out
+
+
 def hazard_probs(hazard_dir: Path, texts: list[str]) -> tuple[list, dict]:
     """Probabilities of the hazard classifier (encoder + mean pooling + linear head + sigmoid)."""
     import torch
@@ -210,7 +266,7 @@ def main() -> None:
     parser.add_argument("--test", required=True, help="build_pairs test folder (pairs.jsonl)")
     parser.add_argument("--documents", required=True, help="build_pairs documents folder")
     parser.add_argument("--alerts", required=True, help="validate_alerts output (alerts.jsonl)")
-    parser.add_argument("--production", default=None, help="metrics.json folder of production")
+    parser.add_argument("--production", default=None, help="production bundle folder (#59)")
     parser.add_argument("--report", required=True, help="output folder")
     args = parser.parse_args()
 
@@ -230,22 +286,21 @@ def main() -> None:
     report.update(retrieval_metrics(to_rows(test_pairs, codes), "code"))
     report.update(hazard_metrics(documents, Path(args.hazard)))
 
-    production = None
-    if args.production and (Path(args.production) / "metrics.json").exists():
-        production = json.loads((Path(args.production) / "metrics.json").read_text())
-    candidate = {"recall_at_10": report["matcher_recall_at_10"],
-                 "precision": report.get("matcher_precision")}
-    previous = production and {"recall_at_10": production["matcher_recall_at_10"],
-                               "precision": production.get("matcher_precision")}
-    deploy = m.deploy_flag(candidate, previous)
-    report["deploy_flag"] = int(deploy)
+    production_rows = None
+    if args.production:  # train.yml passes the bundle tagged stage=production (#59)
+        matcher_dir = bundle_root(Path(args.production)) / "matcher"
+        production_rows = to_rows(test_pairs, production_results(matcher_dir, documents, queries))
+    report.update(compare_with_production(report, production_rows))
+    deploy = bool(report["deploy_flag"])
 
     out = Path(args.report)
     out.mkdir(parents=True, exist_ok=True)
     (out / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     (out / "deploy.json").write_text(json.dumps(
         {"deploy": deploy, "verdict_threshold": report["matcher_verdict_threshold"],
-         "production_found": production is not None}, indent=2), encoding="utf-8")
+         "production_found": production_rows is not None,
+         "production_recall_at_10": report.get("production_recall_at_10"),
+         "matcher_recall_at_10": report["matcher_recall_at_10"]}, indent=2), encoding="utf-8")
     (out / "country.json").write_text(json.dumps(country_table, indent=2), encoding="utf-8")
     if os.environ.get("MLFLOW_TRACKING_URI"):  # set by Azure ML inside a job
         import mlflow

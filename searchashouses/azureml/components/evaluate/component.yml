@@ -31,7 +31,9 @@ inputs:
   production:
     type: uri_folder
     optional: true
-    description: metrics.json of the production bundle (none yet -> deploy flag true)
+    description: >-
+      folder of the searchashouses-bundle tagged stage=production (#59); its matcher is scored
+      on the same test set. None -> deploy flag true
 
 outputs:
   report:
