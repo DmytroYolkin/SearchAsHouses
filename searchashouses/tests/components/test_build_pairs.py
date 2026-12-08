@@ -95,15 +95,22 @@ def test_build_end_to_end():
     assert stats["alerts_train"] == 8 and stats["test_normal_listings"] == 5
 
 
-def test_translated_views_keep_brand_and_model_and_drop_origin():
-    """#37: brand + translated product type + model, and the translated description."""
+def test_translated_views_keep_brand_name_and_model_and_drop_origin():
+    """#37 + #160: brand + name + translated product type + model, and the translated
+    description."""
     a = alert("A1", "11-01", brand="Flying Tiger", model="3033045")
     nl = {"product": "Muziekspeelgoed", "description": "Houten xylofoon, gemaakt in China"}
     assert bp.translated_views(a, nl, ORIGIN) == [
-        ("title", "Flying Tiger Muziekspeelgoed 3033045"),
+        ("title", "Flying Tiger Xylophone Muziekspeelgoed 3033045"),
         ("description", "Houten xylofoon")]
     assert bp.translated_views(a, {"product": None, "description": None}, ORIGIN) == [
+        ("title", "Flying Tiger Xylophone 3033045")]  # no translation: the name is enough
+    no_name = alert("A2", "11-01", name=None, brand="Flying Tiger", model="3033045")
+    assert bp.translated_views(no_name, {"product": None}, ORIGIN) == [
         ("title", "Flying Tiger Musical toy 3033045")]  # English product type as a fallback
+    nail = alert("A3", "11-01", name="Gelnagellak Top coat", brand="Estrosa", model=None)
+    assert bp.translated_views(nail, {"product": "gelnagellak"}, ORIGIN) == [
+        ("title", "Estrosa Gelnagellak Top coat")]  # the name already has the product type
 
 
 def test_translations_are_read_from_every_output_file(tmp_path):
@@ -132,7 +139,7 @@ def test_build_adds_one_language_to_train_and_both_to_test():
     recent = [t for t in test if t["alert_id"] == "RECENT"]
     assert sorted({t["lang"] for t in recent}) == ["en", "fr", "nl"]
     assert {t["query"] for t in recent if t["lang"] == "fr"} == {
-        "Peppa Pig Jouet musical", "Xylophone en bois avec lames"}
+        "Peppa Pig Xylophone Jouet musical", "Xylophone en bois avec lames"}  # name kept (#160)
     assert stats["test_queries_nl"] == 2 and stats["translated_alerts"] == 3
     assert stats["train_triplets_nl"] + stats["train_triplets_fr"] == 4
 
