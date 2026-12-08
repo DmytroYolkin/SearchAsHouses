@@ -15,6 +15,8 @@
 
 5. one row per screening goes to the database (gateway/db.py), and its id is returned as
    screening_id for POST /feedback.
+6. G8 (#63): every guardrail trigger in llm-guard's report becomes a guardrail_events row and a
+   log line, with the listing ID only (gateway/g8_events.py). /model-info shows the counts.
 
 Env: MODELS_URL (default http://models:8001), LLM_GUARD_URL (default http://llm-guard:8002),
 POSTGRES_* or DATABASE_URL for the database (optional).
@@ -32,6 +34,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from gateway.db import Store, store_from_env
+from gateway.g8_events import guardrail_events, log_events
 from gateway.origin import strip_origin
 
 CANDIDATES_K = 10  # alerts asked from the models service
@@ -153,6 +156,7 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
         shown = [{"risk_type": h["risk_type"], "score": h["score"]} for h in predicted]
         latency = round((time.perf_counter() - started) * 1000)
         screening_id = None
+        events = guardrail_events(guardrails, source)  # G8
         if app.state.store is not None:  # one row per screening, no listing or note text (#55)
             screening_id = await asyncio.to_thread(app.state.store.add_screening, {
                 "listing_id": listing.listing_id, "verdict": verdict, "top_score": top,
@@ -161,6 +165,9 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
                                for c in candidates[:SHOWN]],
                 "bundle_version": info["bundle_version"],
                 "git_commit": info["tags"].get("git_commit"), "latency_ms": latency})
+            await asyncio.to_thread(app.state.store.add_events, screening_id,
+                                    listing.listing_id, events)
+        log_events(listing.listing_id, screening_id, events)
         return ScreenOut(
             listing_id=listing.listing_id, verdict=verdict, top_score=top,
             verdict_threshold=threshold, candidates=candidates[:SHOWN], hazards=shown,
@@ -200,9 +207,13 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
     @app.get("/model-info")
     async def model_info():
         try:
-            return await get_json(f"{models_url}/model-info")
+            info = await get_json(f"{models_url}/model-info")
         except httpx.HTTPError as error:
             raise HTTPException(503, f"models service unavailable: {type(error).__name__}")
+        store = app.state.store  # G8 counts per guardrail; null without a database
+        info["guardrail_counts"] = (await asyncio.to_thread(store.guardrail_counts)
+                                    if store is not None else None)
+        return info
 
     return app
 
