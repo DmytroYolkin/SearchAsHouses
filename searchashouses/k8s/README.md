@@ -45,14 +45,18 @@ Safety rules (public repo):
 `k8s/deploy.ps1` does the whole deploy; `deploy.yml` (Actions > Deploy > Run workflow, input `bundle_version`) runs it on the runner with `-Push`. By hand, from `searchashouses/` (needs `az login` for the download):
 
 ```powershell
-powershell -File k8s/deploy.ps1 -BundleVersion 4 -BaseImage searchashouses-models-base:local
+powershell -File k8s/deploy.ps1 -Overlay staging -BundleVersion 4      # staging first (#60)
+powershell -File k8s/deploy.ps1 -Overlay production -BundleVersion 4 -ImageReady -SkipFetch
 ```
+`-BaseImage` is optional: without it the newest models base image that images.yml pushed from main is used (#170).
 
 1. `fetch_bundle.py --version <v>` -> `services/models/bundle/` (skip with `-SkipFetch`).
 2. `docker build -f services/models/Dockerfile.bundle` on the base image -> `ghcr.io/dmytroyolkin/searchashouses-models:bundle-<v>`; `-Push` pushes it to GHCR.
 3. `k3d image import --mode direct` (the default mode failed on the 2.6 GB image; ~8 min). `-ImageReady` skips build, push and import.
-4. A generated overlay `k8s/.deploy/` (git-ignored) = `k8s/base` with that models image; `kubectl apply -k k8s/.deploy`; wait for the rollout. The init container copies the new bundle's index to the PersistentVolume (#51).
-5. Smoke test: POST `/screen` with `data/samples/listing_nl.json` through the ingress must answer 200 with `bundle_version` = `<v>`.
-6. `services/models/production_tag.py --set <v>` moves the registry tag `stage=production` to this bundle (#59).
+4. A generated overlay `k8s/.deploy/<overlay>/` (git-ignored) = `k8s/overlays/<overlay>` with that models image; `kubectl apply -k`; wait for the rollouts. The init container copies the new bundle's index to the PersistentVolume (#51).
+5. Smoke test: POST `/screen` with `data/samples/listing_nl.json` must answer 200 with `bundle_version` = `<v>` (production: through the ingress; staging: through `kubectl port-forward svc/gateway 18000:8000`).
+6. Production only (not with `-NoTag`): `services/models/production_tag.py --set <v>` moves the registry tag `stage=production` to this bundle (#59).
+
+**Staging and production (#60):** two namespaces from `overlays/staging` (`searchashouses-staging`, own index volume and database, not on the ingress) and `overlays/production` (`searchashouses`, ingress `http://localhost:8080`). Secrets per namespace: `bash searchashouses/k8s/create_secret.sh searchashouses-staging`. deploy.yml has three jobs: `staging` (build, push, import, deploy, smoke test) -> `production` (GitHub environment `production`: the run waits until I click "Approve and deploy"; then apply + smoke test with the imported image, no Azure login) -> `production-tag` (GitHub-hosted, environment `azure-ml`: moves the registry tag).
 
 **Deploy gate (#59):** train.yml passes the bundle tagged `stage=production` to evaluate, which scores both matchers on the same test set. Only when the deploy flag is true (higher recall@10, no lower precision) does train.yml start deploy.yml with the new bundle version; the run waits until the laptop runner is started (`k8s/start_runner.ps1`, GitHub drops a queued job after 24 hours). Check the production version with `python services/models/production_tag.py`.
