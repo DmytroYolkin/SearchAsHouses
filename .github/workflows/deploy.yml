@@ -16,8 +16,8 @@ on:
         description: "searchashouses-bundle version to deploy"
         required: true
       base_tag:
-        description: "Tag of the models base image in GHCR (a commit SHA pushed by images.yml)"
-        default: "4f3c117817c510dbdd6aa2b03a0d6fc19c2a5d5f"
+        description: "Tag of the models base image in GHCR (a commit SHA pushed by images.yml); empty = the newest from main"
+        default: ""
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ env:
   # Keep this job's az login apart from the laptop user's own login.
   AZURE_CONFIG_DIR: ${{ github.workspace }}/../azure-config-deploy
   BUNDLE_VERSION: ${{ inputs.bundle_version }}
-  BASE_IMAGE: ghcr.io/dmytroyolkin/searchashouses-models:${{ inputs.base_tag }}
+  BASE_TAG: ${{ inputs.base_tag }} # empty: deploy.ps1 finds the newest base image (#170)
 
 jobs:
   deploy:
@@ -50,6 +50,8 @@ jobs:
         working-directory: searchashouses
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # deploy.ps1 reads the history to find the newest base image (#170)
 
       - uses: actions/setup-python@v7
         with:
@@ -71,7 +73,9 @@ jobs:
         run: $env:TOKEN | docker login ghcr.io -u $env:ACTOR --password-stdin
 
       - name: Deploy and smoke test
-        run: ./k8s/deploy.ps1 -BundleVersion $env:BUNDLE_VERSION -BaseImage $env:BASE_IMAGE -Push
+        run: |
+          $base = if ($env:BASE_TAG) { "ghcr.io/dmytroyolkin/searchashouses-models:$env:BASE_TAG" } else { "" }
+          ./k8s/deploy.ps1 -BundleVersion $env:BUNDLE_VERSION -BaseImage $base -Push
 
       - name: Log out of GHCR
         if: always()

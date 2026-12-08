@@ -3,7 +3,8 @@
 #   powershell -File k8s/deploy.ps1 -BundleVersion 4 -BaseImage searchashouses-models-base:local
 # Steps:
 #   1. download the bundle into services/models/bundle/ (fetch_bundle.py, needs an Azure login)
-#   2. build the models image = base image + bundle (Dockerfile.bundle), tag bundle-<version>
+#   2. build the models image = base image + bundle (Dockerfile.bundle), tag bundle-<version>.
+#      Without -BaseImage: the newest base image images.yml pushed from main (#170).
 #   3. push it to GHCR (-Push, needs docker login ghcr.io) and import it into k3d (no 2.6 GB pull)
 #   4. kustomize: a generated overlay k8s/.deploy/ (git-ignored) = k8s/base with that image,
 #      then kubectl apply -k and wait for the rollout. The models pod's init container copies the
@@ -13,7 +14,7 @@
 #      compares the next bundle with it (the deploy flag).
 param(
     [Parameter(Mandatory = $true)] [string]$BundleVersion,
-    [string]$BaseImage = "ghcr.io/dmytroyolkin/searchashouses-models:4f3c117817c510dbdd6aa2b03a0d6fc19c2a5d5f",
+    [string]$BaseImage = "",  # empty: the newest base image in GHCR (#170)
     [string]$Python = "python",
     [switch]$SkipFetch,  # the bundle is already in services/models/bundle/
     [switch]$ImageReady,  # the image is already built and imported: skip build, push and import
@@ -38,7 +39,20 @@ if (-not $SkipFetch) {
 $inFolder = (Get-Content services/models/bundle/BUNDLE_VERSION.txt -Raw).Trim()
 if ($inFolder -ne $BundleVersion) { throw "services/models/bundle holds bundle $inFolder, not $BundleVersion" }
 
+if (-not $ImageReady -and -not $BaseImage) {
+    # images.yml tags the base image with the commit it was built from. Take the newest commit on
+    # this branch's first-parent line (= merges into main) that changed the base image files and
+    # whose image is in GHCR; a commit whose images.yml run is still busy is skipped.
+    $commits = git log --first-parent -n 20 --format=%H HEAD -- services/models
+    foreach ($commit in $commits) {
+        cmd /c "docker manifest inspect ${Repo}:$commit >nul 2>&1"  # cmd: no PowerShell stderr error
+        if ($LASTEXITCODE -eq 0) { $BaseImage = "${Repo}:$commit"; break }
+    }
+    if (-not $BaseImage) { throw "no models base image in GHCR for the last 20 commits that changed services/models" }
+}
+
 if (-not $ImageReady) {
+    Write-Output "== Base image: $BaseImage"
     Invoke-Native "Build $Image on $BaseImage" {
         docker build -q -f services/models/Dockerfile.bundle --build-arg "BASE=$BaseImage" -t $Image services/models
     }
