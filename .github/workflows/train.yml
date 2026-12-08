@@ -78,7 +78,14 @@ jobs:
               bash .github/scripts/azure_relogin.sh
               renewed=$SECONDS
             fi
-            status=$(az ml job show -n "$JOB_NAME" --query status -o tsv)
+            # The GitHub OIDC token behind the login is valid for 5 minutes only. When the CLI
+            # needs a new access token later, the check fails (AADSTS700024, #167): log in again
+            # with a fresh token and try once more instead of ending the job.
+            if ! status=$(az ml job show -n "$JOB_NAME" --query status -o tsv); then
+              bash .github/scripts/azure_relogin.sh
+              renewed=$SECONDS
+              status=$(az ml job show -n "$JOB_NAME" --query status -o tsv)
+            fi
             echo "$(date -u +%H:%M) $status"
             case "$status" in
               Completed) break ;;

@@ -28,3 +28,13 @@ def test_the_relogin_script_uses_a_fresh_federated_token():
     script = (ROOT / RELOGIN).read_text(encoding="utf-8")
     assert "ACTIONS_ID_TOKEN_REQUEST_URL" in script and "api://AzureADTokenExchange" in script
     assert "--federated-token" in script and "::add-mask::" in script
+
+
+def test_a_failed_status_check_logs_in_again_and_retries():
+    # #167: the GitHub OIDC token is valid for 5 minutes only. When the Azure CLI needs a new
+    # access token later, the stored token has expired and `az ml job show` fails: the loop
+    # must log in with a fresh token and try again instead of ending the job.
+    script = STEPS["Wait for the pipeline"]["run"]
+    assert "if ! status=$(az ml job show" in script
+    retry = script.split("if ! status=$(az ml job show", 1)[1]
+    assert retry.index(RELOGIN) < retry.index("az ml job show")
