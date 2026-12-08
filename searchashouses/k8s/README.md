@@ -18,4 +18,25 @@ A k3d cluster (k3s in Docker), the same tool as in lab 3.1, defined in `k3d-clus
 - Stop/start: `k3d cluster stop searchashouses` / `k3d cluster start searchashouses`
 
 ## How deploy.yml reaches it (#57, #58)
-The API listens on 127.0.0.1 only, so GitHub-hosted runners cannot reach it. `deploy.yml` runs on a **self-hosted runner on this laptop** with labels `self-hosted, k8s`, as the same user, so it uses `~/.kube/config` with the context `k3d-searchashouses`. The runner is started only while deploying. The repo is public, so self-hosted jobs only run on `push` to main or `workflow_dispatch`, and fork PRs never reach the runner (#57).
+The API listens on 127.0.0.1 only, so GitHub-hosted runners cannot reach it. `deploy.yml` runs on a **self-hosted runner on this laptop** with labels `self-hosted, k8s`, as the same user, so it uses `~/.kube/config` with the context `k3d-searchashouses`. The runner is started only while deploying. The repo is public, so self-hosted jobs only run on `push`, `workflow_dispatch` or `schedule` (events only people with write access can start), and pull requests from forks never reach the runner (#57).
+
+### The runner (#57)
+| What | Value |
+|---|---|
+| Name / labels | `laptop-k8s` / `self-hosted`, `Windows`, `X64`, `k8s` |
+| Version | actions/runner v2.338.2 (zip checked against the SHA-256 of the release) |
+| Folder | `$HOME\actions-runner` (outside the repo; `.runner` and `.credentials` stay there) |
+| Mode | not a Windows service: started by hand only while needed, stopped with Ctrl+C |
+| Job shell | Windows PowerShell (`shell: powershell` in the workflow steps) |
+
+- Install once (PowerShell, in `$HOME\actions-runner`): download `actions-runner-win-x64-<version>.zip` from github.com/actions/runner/releases, check its SHA-256, extract, then
+  `.\config.cmd --unattended --url https://github.com/DmytroYolkin/SearchAsHouses --token <registration token> --name laptop-k8s --labels k8s --work _work`
+  (the one-hour registration token comes from Settings > Actions > Runners > New, or `gh api -X POST repos/DmytroYolkin/SearchAsHouses/actions/runners/registration-token -q .token`; never store it).
+- Start: `powershell -File k8s/start_runner.ps1` (checks the cluster first; the runner shows "Idle" in Settings > Actions > Runners).
+- Check: run the workflow **Runner check** (`runner-check.yml`, workflow_dispatch): `kubectl get nodes` + the app's pods from a GitHub Actions job.
+- Remove: `.\config.cmd remove --token <removal token>`.
+
+Safety rules (public repo):
+- Settings > Actions > "Approval for running fork pull request workflows from contributors" = **all external contributors**.
+- Only `push`, `workflow_dispatch` and `schedule` workflows may use `runs-on: [self-hosted, ...]`; no workflow uses `pull_request_target`. `tests/ci/test_self_hosted_runner.py` checks both in CI.
+- The runner check checks out no code; it only runs kubectl.
