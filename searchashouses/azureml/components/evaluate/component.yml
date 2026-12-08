@@ -34,6 +34,12 @@ inputs:
     description: >-
       folder of the searchashouses-bundle tagged stage=production (#59); its matcher is scored
       on the same test set. None -> deploy flag true
+  feedback:
+    type: uri_folder
+    optional: true
+    description: >-
+      newest officer_feedback data asset (#67, decisions.jsonl): how the deployed bundles did
+      on real screenings (feedback_* metrics). Not used for the deploy flag
 
 outputs:
   report:
@@ -53,4 +59,5 @@ command: >-
   --documents ${{inputs.documents}}
   --alerts ${{inputs.alerts}}
   $[[--production ${{inputs.production}}]]
+  $[[--feedback ${{inputs.feedback}}]]
   --report ${{outputs.report}}

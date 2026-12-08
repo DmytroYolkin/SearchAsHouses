@@ -184,3 +184,19 @@ def test_bundle_root_finds_the_nested_bundle(tmp_path):
     assert ev.bundle_root(tmp_path) == nested
     with pytest.raises(SystemExit):
         ev.bundle_root(nested / "matcher")
+
+
+def test_feedback_metrics_from_officer_decisions():
+    """#67: officer precision over judged possible matches; a confirmed no_match is missed."""
+    import evaluate as ev
+
+    decisions = [{"decision": "confirmed_match", "verdict": "possible_match"},
+                 {"decision": "confirmed_match", "verdict": "possible_match"},
+                 {"decision": "not_a_match", "verdict": "possible_match"},
+                 {"decision": "needs_more_info", "verdict": "possible_match"},  # not judged
+                 {"decision": "confirmed_match", "verdict": "no_match"}]  # missed by the model
+    report = ev.feedback_metrics(decisions)
+    assert report["feedback_decisions"] == 5 and report["feedback_confirmed"] == 3
+    assert report["feedback_officer_precision"] == 2 / 3
+    assert report["feedback_missed_matches"] == 1
+    assert ev.feedback_metrics([])["feedback_officer_precision"] is None

@@ -4,6 +4,8 @@ Run from searchashouses/:
   python ingest/register.py                  Safety Gate alerts  -> safetygate_alerts
   python ingest/register.py abo_listings     ABO listings        -> abo_listings
   python ingest/register.py abo_photos       ABO photo subset    -> abo_photos
+  python ingest/register.py officer_feedback officer decisions (export_feedback.py, #67)
+                                             -> officer_feedback
   add --pull-date 2026-11-27 to pick a pull folder instead of the newest one
   python ingest/register.py --fetch-base ../base.jsonl
                                              download alerts.jsonl of the newest safetygate_alerts
@@ -12,7 +14,8 @@ Needs `az login`, the filled .env and the packages in azureml/setup/requirements
 
 Every new pull becomes the next version of its data asset (1, 2, ...). A pull that is
 already registered is not registered a second time, and a weekly Safety Gate pull without new
-alerts (pull.json: new_alerts 0, #65) is not registered at all.
+alerts (pull.json: new_alerts 0, #65) is not registered at all. An officer_feedback export
+whose last decision is already in the newest version is not registered either (#67).
 """
 
 import argparse
@@ -92,6 +95,16 @@ def summarize_listings(pull_dir: Path) -> dict[str, str]:
     }
 
 
+def summarize_feedback(pull_dir: Path) -> dict[str, str]:
+    """Tags for an officer decision export (export.json written by export_feedback.py)."""
+    info = json.loads((pull_dir / "export.json").read_text(encoding="utf-8"))
+    keys = ("decisions", "confirmed_match", "not_a_match", "needs_more_info", "screenings",
+            "last_decision_id")
+    return {"pull_date": pull_dir.name, **{k: str(info[k]) for k in keys},
+            "bundle_versions": ",".join(info["bundle_versions"]),
+            "exported_at": info["exported_at"]}
+
+
 def summarize_photos(pull_dir: Path) -> dict[str, str]:
     """Tags for the ABO photo subset. Stops when photos of the list are not downloaded."""
     with open(pull_dir / "photo_subset.csv", encoding="utf-8") as f:
@@ -118,6 +131,7 @@ class Source:
     patterns: tuple[str, ...]  # which files of a pull to upload; the first one must exist
     summarize: Callable[[Path], dict[str, str]]
     about: str  # description; {tag} placeholders are filled from the tags
+    unchanged_tag: str | None = None  # skip a pull whose tag equals the newest version's (#67)
 
 
 SOURCES = {
@@ -142,6 +156,15 @@ SOURCES = {
         summarize_photos,
         "ABO photo subset of {pull_date}: one small main photo for each of {products} products "
         "({image_files} image files in images/, listed in photo_subset.csv). " + ABO_CREDIT,
+    ),
+    "officer_feedback": Source(
+        "officer_feedback", "listings", "officer_feedback", ("decisions.jsonl", "export.json"),
+        summarize_feedback,
+        "Officer decisions exported on {pull_date} from the gateway database: {decisions} "
+        "decisions ({confirmed_match} confirmed, {not_a_match} not a match, {needs_more_info} "
+        "need more info) on {screenings} screenings of bundles {bundle_versions}; IDs, scores "
+        "and decisions only (no listing text, no officer comments).",
+        unchanged_tag="last_decision_id",
     ),
 }
 
@@ -249,6 +272,13 @@ def main() -> None:
         if (asset.tags or {}).get("pull_date") == pull_dir.name:
             print(f"pull {pull_dir.name} is already {source.asset} version {asset.version}")
             return
+
+    newest_version = newest(versions)
+    if source.unchanged_tag and newest_version is not None and \
+            (newest_version.tags or {}).get(source.unchanged_tag) == tags[source.unchanged_tag]:
+        print(f"no change since {source.asset} version {newest_version.version} "
+              f"({source.unchanged_tag} {tags[source.unchanged_tag]}): nothing registered")
+        return
 
     container = container_client(ml_client, source.datastore)
     files = files_to_upload(pull_dir, source.patterns)

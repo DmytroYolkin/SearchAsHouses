@@ -42,12 +42,14 @@ First real numbers (BM25 on the English test views, #27): recall@10 0.937, verdi
   - `test`, `documents`: build_pairs outputs
   - `alerts`: validated alerts
   - `production`: optional folder of the bundle tagged `stage=production` (train.yml passes it, #59)
+  - `feedback`: optional newest `officer_feedback` data asset (`decisions.jsonl`, train.yml passes it, #67)
 - **Matching:** the matcher with the FAISS index, BM25 and the barcode/brand match each score the test pairs. For each one: `<method>_recall_at_10` (overall, per `<language>-<view>` group), `_language_gap`, `_verdict_threshold`, `_caught_at_threshold`, `_precision`, `_false_flags_per_1000`.
 - **Risk types:**
   - the hazard model (encoder + mean pooling + head, loaded from its folder) against TF-IDF + LR on the test alerts
   - TF-IDF + LR gets thresholds from a random 15% validation part, as train_hazard does
   - output: `hazard_macro_f1`, `tfidf_macro_f1`, `hazard_gap_points` and its 95% bootstrap interval
 - **Deploy flag (#59):** without a production bundle the flag is true. Otherwise the production matcher encodes this run's alert texts into an exact index and answers the same test queries, so both matchers are measured on the same test set (old metrics.json files come from other test sets and cannot be compared). The flag needs a higher matcher recall@10 and no lower precision (`metrics.deploy_flag`); `production_recall_at_10`, `_precision`, `_false_flags_per_1000` and `_verdict_threshold` are logged too.
+- **Officer feedback (#67):** `feedback_decisions`, `_confirmed`, `_not_a_match`, `_needs_more_info`, `feedback_officer_precision` (confirmed / judged possible matches) and `feedback_missed_matches` (confirmed on a no_match verdict). They describe the bundles that screened those listings, not the new one, and do not change the deploy flag.
 - **Output `report`:** `metrics.json` (everything) and `deploy.json` (`deploy`, `verdict_threshold`, `production_found`, both recall@10 values). Inside Azure ML every number also goes to MLflow.
 - `cluster_run.yml`: validate -> pairs -> matcher (2,000-pair sample) + hazard -> build_index -> evaluate. Unchanged steps are reused.
 
