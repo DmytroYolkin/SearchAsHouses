@@ -62,6 +62,13 @@ def is_flagged(row: dict, threshold: float) -> bool:
     return bool(row["results"]) and row["results"][0][1] >= threshold
 
 
+def flag_rate_by_group(rows: list[dict], threshold: float) -> dict:
+    """Share of the rows of each group that is flagged at the threshold (#72)."""
+    groups = sorted({r["group"] for r in rows})
+    return {g: sum(is_flagged(r, threshold) for r in rows if r["group"] == g)
+            / sum(1 for r in rows if r["group"] == g) for g in groups}
+
+
 def precision_at(rows: list[dict], threshold: float, k: int = 10) -> float | None:
     """Share of flagged listings whose right alert is shown (in the top k, score >= threshold)."""
     flagged = [r for r in rows if is_flagged(r, threshold)]
