@@ -91,10 +91,19 @@ def listing_views(alert: dict, pattern: re.Pattern) -> list[tuple[str, str]]:
 
 
 def translated_views(alert: dict, translation: dict, pattern: re.Pattern) -> list[tuple[str, str]]:
-    """Dutch or French listing-like texts: brand + translated product type + model, and the
-    translated description (missing parts are skipped like in listing_views)."""
-    product = translation.get("product") or alert.get("product") or alert.get("name")
-    title = " ".join(x for x in (alert.get("brand"), product, alert.get("model")) if x)
+    """Dutch or French listing-like texts: brand + name + translated product type + model, and
+    the translated description (missing parts are skipped like in listing_views).
+
+    The name stays as it is, like brand and model: a seller keeps "Top coat antigraffio gloss"
+    and only adds the product type in their language (#160; before, the name was dropped and
+    alerts of one brand could not be told apart). Without a translated product type the name
+    is enough; with neither, the English product type is used."""
+    name, product = alert.get("name"), translation.get("product")
+    if name and product and product.lower() in name.lower():
+        product = None  # the name already says it
+    if not name and not product:
+        product = alert.get("product")
+    title = " ".join(x for x in (alert.get("brand"), name, product, alert.get("model")) if x)
     views = [("title", strip_origin(title, pattern)),
              ("description", strip_origin(translation.get("description"), pattern))]
     return [(kind, text) for kind, text in views if len(text.split()) >= 2]
