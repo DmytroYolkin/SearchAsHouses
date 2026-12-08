@@ -1,0 +1,10 @@
+# The base image (Dockerfile) is built with searchashouses/ as context (#66), so this file sends
+# only what it needs: the service code and the three pipeline modules the index refresh reuses.
+*
+!services/models/requirements.txt
+!services/models/models_service
+!azureml/components/validate_alerts/src/validate_alerts.py
+!azureml/components/build_pairs/src/build_pairs.py
+!azureml/components/build_index/src/build_index.py
+**/__pycache__
+**/*.pyc

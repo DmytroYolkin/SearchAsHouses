@@ -1,0 +1,46 @@
+# Weekly index refresh (#66): new Safety Gate alerts go into the FAISS index on the volume,
+# encoded with the matcher of the bundle in the image. No retraining.
+# Friday 20:00 UTC = two hours after ingest.yml (#65) registered the newest alerts.
+# Run it now: kubectl create job --from=cronjob/refresh-index manual-1
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: refresh-index
+spec:
+  schedule: "0 20 * * 5"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid # never two refreshes writing the same index
+  startingDeadlineSeconds: 259200 # laptop cluster: a run missed while it was off starts within 3 days
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels: {app: refresh-index}
+        spec:
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 10001 # same user as the models pod, so it can write the index
+          containers:
+            - name: refresh-index
+              image: searchashouses-models:2 # the same image (bundle) as models: same matcher
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "models_service.refresh"]
+              env: # torch threads = CPU limit (#143)
+                - {name: OMP_NUM_THREADS, value: "1"}
+                - {name: MKL_NUM_THREADS, value: "1"}
+                - {name: INDEX_PATH, value: /data/index}
+              envFrom:
+                - configMapRef: {name: searchashouses-config} # MODELS_URL for /reload-index
+                - secretRef: {name: alerts-reader} # ALERTS_CONTAINER_URL + ALERTS_SAS (read/list)
+              resources:
+                requests: {cpu: 250m, memory: 768Mi}
+                limits: {cpu: "1", memory: 1536Mi}
+              volumeMounts:
+                - {name: index, mountPath: /data}
+          volumes:
+            - name: index
+              persistentVolumeClaim: {claimName: models-index} # local-path: same node as models

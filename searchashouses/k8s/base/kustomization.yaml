@@ -10,6 +10,7 @@ resources:
   - llm-guard.yaml
   - gateway.yaml
   - postgres.yaml
+  - refresh-index.yaml # weekly index refresh (#66)
 # The image tags in one place. k8s/deploy.ps1 (deploy.yml, #58) overrides the models image in a
 # generated overlay (k8s/.deploy/, git-ignored) with ghcr.io/.../searchashouses-models:bundle-<v>.
 images:

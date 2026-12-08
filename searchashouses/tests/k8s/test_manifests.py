@@ -54,3 +54,21 @@ def test_postgres_keeps_its_data_and_its_password_out_of_git():
     container = stateful["spec"]["template"]["spec"]["containers"][0]
     assert container["envFrom"] == [{"secretRef": {"name": "postgres-secrets"}}]
     assert "PASSWORD" not in str(container.get("env", []))  # no password in the manifest
+
+
+def test_refresh_index_writes_the_volume_of_the_models_pod():
+    # #66: the CronJob runs the models image (same matcher) on the index volume, never twice at
+    # once, after ingest.yml on Friday, with the read-only SAS from a Secret (not in git).
+    cron = yaml.safe_load((BASE / "refresh-index.yaml").read_text(encoding="utf-8"))
+    assert cron["kind"] == "CronJob" and cron["spec"]["schedule"].endswith(" 5")
+    assert cron["spec"]["concurrencyPolicy"] == "Forbid"
+    pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    models = deployment("models.yaml")["spec"]["template"]["spec"]
+    assert pod["volumes"] == models["volumes"]
+    job = pod["containers"][0]
+    assert job["image"] == models["containers"][0]["image"]
+    assert {"secretRef": {"name": "alerts-reader"}} in job["envFrom"]
+    env = {e["name"]: str(e["value"]) for e in job["env"]}
+    assert env["INDEX_PATH"] == "/data/index"
+    assert all(env[name] == str(job["resources"]["limits"]["cpu"]) for name in THREAD_VARS)
+    assert "refresh-index.yaml" in (BASE / "kustomization.yaml").read_text(encoding="utf-8")

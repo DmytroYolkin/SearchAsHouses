@@ -50,7 +50,10 @@ if (-not $ImageReady -and -not $BaseImage) {
     # images.yml tags the base image with the commit it was built from. Take the newest commit on
     # this branch's first-parent line (= merges into main) that changed the base image files and
     # whose image is in GHCR; a commit whose images.yml run is still busy is skipped.
-    $commits = git log --first-parent -n 20 --format=%H HEAD -- services/models
+    # The base image also holds three pipeline modules for the index refresh (#66).
+    $commits = git log --first-parent -n 20 --format=%H HEAD -- services/models `
+        azureml/components/validate_alerts/src azureml/components/build_pairs/src `
+        azureml/components/build_index/src
     foreach ($commit in $commits) {
         cmd /c "docker manifest inspect ${Repo}:$commit >nul 2>&1"  # cmd: no PowerShell stderr error
         if ($LASTEXITCODE -eq 0) { $BaseImage = "${Repo}:$commit"; break }

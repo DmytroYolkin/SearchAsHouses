@@ -3,7 +3,10 @@
     POST /hazards     {"text": ...}           -> risk types with score, threshold, predicted
     POST /candidates  {"text": ..., "k": 20}  -> the k nearest alerts with their cosine score
     GET  /health                              -> status, bundle version, git commit, alert count
-    GET  /model-info                          -> bundle version, all bundle tags, labels (#46)
+    GET  /model-info                          -> bundle version, all bundle tags, labels (#46),
+                                                 alert count and the last index refresh (#66)
+    POST /reload-index                        -> load the index again from the volume, after the
+                                                 refresh-index CronJob added new alerts (#66)
 
 The bundle folder comes from the env var BUNDLE_PATH and its registry version from
 BUNDLE_VERSION (set in the Docker image, #39). INDEX_PATH (optional) points to the FAISS index
@@ -14,7 +17,7 @@ Run: uvicorn models_service.main:app --port 8001
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from models_service.bundle import Bundle, from_folder
@@ -52,7 +55,19 @@ def create_app(bundle: Bundle | None = None) -> FastAPI:
     def model_info():
         loaded = app.state.bundle
         return {"bundle_version": loaded.version, "tags": loaded.tags, "labels": loaded.labels,
-                "alerts": loaded.index.ntotal}
+                "alerts": loaded.index.ntotal,
+                "index": {"alerts": loaded.index.ntotal,
+                          "refreshed_at": loaded.index_info.get("refreshed_at"),
+                          "source": loaded.index_info.get("source", "bundle"),
+                          "added": loaded.index_info.get("added", 0)}}
+
+    @app.post("/reload-index")
+    def reload_index():
+        # Internal only (ClusterIP service): it reads files that are already on the volume.
+        try:
+            return app.state.bundle.reload_index()
+        except (RuntimeError, OSError) as error:
+            raise HTTPException(409, f"index not reloaded: {error}")
 
     @app.post("/hazards")
     def hazards(body: TextIn):

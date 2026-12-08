@@ -8,10 +8,18 @@ name: Images
 on:
   pull_request:
     branches: [main]
-    paths: ["searchashouses/services/**", ".github/workflows/images.yml"]
+    paths: ["searchashouses/services/**", ".github/workflows/images.yml",
+            # the models image also holds this pipeline code (index refresh, #66)
+            "searchashouses/azureml/components/validate_alerts/src/**",
+            "searchashouses/azureml/components/build_pairs/src/**",
+            "searchashouses/azureml/components/build_index/src/**"]
   push:
     branches: [main]
-    paths: ["searchashouses/services/**", ".github/workflows/images.yml"]
+    paths: ["searchashouses/services/**", ".github/workflows/images.yml",
+            # the models image also holds this pipeline code (index refresh, #66)
+            "searchashouses/azureml/components/validate_alerts/src/**",
+            "searchashouses/azureml/components/build_pairs/src/**",
+            "searchashouses/azureml/components/build_index/src/**"]
   workflow_dispatch:
 
 permissions:
@@ -32,16 +40,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {service: gateway, folder: gateway}
-          - {service: models, folder: models}
-          - {service: llm-guard, folder: llm_guard}
+          # context = the folder Docker may read; models uses searchashouses/ (pipeline code, #66)
+          - {service: gateway, folder: gateway, context: searchashouses/services/gateway}
+          - {service: models, folder: models, context: searchashouses}
+          - {service: llm-guard, folder: llm_guard, context: searchashouses/services/llm_guard}
     env:
       IMAGE: ghcr.io/dmytroyolkin/searchashouses-${{ matrix.service }}:${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Build
-        run: docker build -t "$IMAGE" "searchashouses/services/${{ matrix.folder }}"
+        run: >-
+          docker build -t "$IMAGE"
+          -f "searchashouses/services/${{ matrix.folder }}/Dockerfile" "${{ matrix.context }}"
 
       - name: Size
         run: docker image ls "${IMAGE%:*}" --format "{{.Repository}}:{{.Tag}} {{.Size}}"
