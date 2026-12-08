@@ -1,6 +1,7 @@
 """Pull Safety Gate alerts from the official weekly report XML and save them (issue #13).
 
 Run from searchashouses/:  python ingest/safetygate.py --since 2024-01-01
+Weekly update (ingest.yml, #65):  python ingest/safetygate.py --since <date> --base <alerts.jsonl>
 
 Source (see #4): the "Weekly Reports - XML" export of the data.europa.eu dataset
 rapex-rapid-alert-system-non-food (CC0 1.0). Step 1 downloads the list of all weekly
@@ -11,6 +12,11 @@ Output (git-ignored), one folder per pull date, so every raw pull is kept:
   data/raw/safetygate/<pull date>/list.xml            the report list as downloaded
   data/raw/safetygate/<pull date>/reports/<ref>.xml   every weekly report as downloaded
   data/raw/safetygate/<pull date>/alerts.jsonl        one flat JSON record per alert
+  data/raw/safetygate/<pull date>/pull.json           since, reports, new alerts (with --base)
+
+With --base (the alerts.jsonl of the newest data asset version), the pull is a full snapshot:
+the old alerts plus the alerts whose ID is new. So every data asset version holds all alerts
+and training needs only one version; pull.json says how many are new (0 -> nothing to register).
 """
 
 import argparse
@@ -99,6 +105,22 @@ def reports_since(reports: list[dict], since: date) -> list[dict]:
     return [r for r in reports if r["date"] >= since.isoformat()]
 
 
+def add_new_alerts(base: list[dict], pulled: list[dict]) -> tuple[list[dict], int]:
+    """The base alerts plus the pulled alerts with an ID that is not in the base yet (#65).
+
+    The weekly pull starts at the newest alert date of the base, so its first report overlaps
+    with the base: those alerts are skipped. Base records are never changed or dropped.
+    Returns the snapshot and the number of new alerts.
+    """
+    seen = {a["alert_id"] for a in base}
+    new = []
+    for alert in pulled:
+        if alert["alert_id"] not in seen:
+            seen.add(alert["alert_id"])
+            new.append(alert)
+    return base + new, len(new)
+
+
 def download(url: str, attempts: int = 3) -> bytes:
     """GET a URL. Retry with a growing wait on network errors, 429 and 5xx answers."""
     for attempt in range(1, attempts + 1):
@@ -119,6 +141,7 @@ def download(url: str, attempts: int = 3) -> bytes:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pull Safety Gate weekly reports, save alerts.")
     parser.add_argument("--since", required=True, type=date.fromisoformat, help="YYYY-MM-DD")
+    parser.add_argument("--base", type=Path, help="alerts.jsonl of the newest version (#65)")
     args = parser.parse_args()
 
     pull_dir = DATA_DIR / date.today().isoformat()
@@ -139,6 +162,16 @@ def main() -> None:
         alerts.extend(parse_report(path.read_text(encoding="utf-8"), report["reference"]))
         if i % 25 == 0:
             print(f"  {i}/{len(reports)} reports, {len(alerts)} alerts so far")
+
+    summary = {"since": args.since.isoformat(), "weekly_reports": len(reports),
+               "pulled_alerts": len(alerts)}
+    if args.base:
+        with open(args.base, encoding="utf-8") as f:
+            base = [json.loads(line) for line in f if line.strip()]
+        alerts, new = add_new_alerts(base, alerts)
+        summary.update(base_alerts=len(base), new_alerts=new)
+        print(f"{new} new alerts on top of {len(base)} in the base")
+    (pull_dir / "pull.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     out = pull_dir / "alerts.jsonl"
     with open(out, "w", encoding="utf-8") as f:

@@ -1,0 +1,76 @@
+# Weekly ingest (issue #65): every Friday, pull the new Safety Gate weekly reports and register
+# them as the next version of the data asset safetygate_alerts. Also runs by hand.
+# Every version is a full snapshot: the alerts of the newest version + the alerts with a new ID
+# (ingest/safetygate.py --base). Without new alerts nothing is registered.
+# Logs in with OIDC (#1); the environment "azure-ml" can only be used from main. The repo is
+# public: the steps print counts, dates and versions only (the subscription ID is a secret).
+# Runs on a GitHub-hosted runner, never on the self-hosted laptop runner (#57).
+name: Ingest
+
+on:
+  schedule:
+    - cron: "0 18 * * 5" # Fridays 18:00 UTC; the weekly report usually comes out on Friday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # for the OIDC login
+
+concurrency:
+  group: ingest
+  cancel-in-progress: false # never stop a run halfway through an upload
+
+env:
+  # For azureml/setup/azure_config.py (no .env on the runner). Only the subscription ID is secret.
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_RESOURCE_GROUP: rg-searchashouses
+  AZUREML_WORKSPACE: mlw-searchashouses
+  AZURE_LOCATION: swedencentral
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    environment: azure-ml
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: searchashouses
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install the Azure ML SDK
+        run: pip install --quiet -r azureml/setup/requirements.txt
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Download the newest version (the base)
+        id: base
+        run: |
+          python ingest/register.py --fetch-base ../base/alerts.jsonl | tee base.txt
+          grep '^since=' base.txt >> "$GITHUB_OUTPUT"
+
+      - name: Pull the weekly reports since its last alert date
+        env:
+          SINCE: ${{ steps.base.outputs.since }}
+        run: python ingest/safetygate.py --since "$SINCE" --base ../base/alerts.jsonl
+
+      - name: Register the next version (or nothing without new alerts)
+        run: python ingest/register.py safetygate | tee register.txt
+
+      - name: Run summary
+        if: always()
+        run: |
+          {
+            echo "## Safety Gate ingest"
+            cat base.txt 2>/dev/null | sed 's/^/    /'
+            for f in data/raw/safetygate/*/pull.json; do [ -f "$f" ] && sed 's/^/    /' "$f"; done
+            cat register.txt 2>/dev/null | tail -3 | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"

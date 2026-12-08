@@ -93,3 +93,32 @@ def test_every_description_can_be_filled_from_its_tags():
     }
     for name, source in register.SOURCES.items():
         assert "CC" in source.about.format(**examples[name])  # the licence is in the credit
+
+
+class Version:
+    def __init__(self, version):
+        self.version = version
+
+
+def test_newest_version_is_the_highest_number():
+    versions = [Version("2"), Version("10"), Version("draft"), Version("9")]
+    assert register.newest(versions).version == "10"
+    assert register.newest([]) is None
+
+
+def test_a_weekly_pull_without_new_alerts_is_not_registered(tmp_path, monkeypatch, capsys):
+    """#65: pull.json says 0 new alerts -> 'no new alerts', no Azure call at all."""
+    pull = tmp_path / "safetygate" / "2026-12-11"
+    (pull / "reports").mkdir(parents=True)
+    write_jsonl(pull / "alerts.jsonl", [{"alert_id": "A1", "publication_date": "2026-12-04"}])
+    (pull / "pull.json").write_text(json.dumps({"since": "2026-12-04", "new_alerts": 0}))
+    assert register.summarize_alerts(pull)["new_alerts"] == "0"
+
+    def no_azure():
+        raise AssertionError("Azure must not be called")
+
+    monkeypatch.setattr(register, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(register, "get_ml_client", no_azure)
+    monkeypatch.setattr(sys, "argv", ["register.py", "safetygate"])
+    register.main()
+    assert "no new alerts" in capsys.readouterr().out

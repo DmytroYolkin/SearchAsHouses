@@ -5,10 +5,14 @@ Run from searchashouses/:
   python ingest/register.py abo_listings     ABO listings        -> abo_listings
   python ingest/register.py abo_photos       ABO photo subset    -> abo_photos
   add --pull-date 2026-11-27 to pick a pull folder instead of the newest one
+  python ingest/register.py --fetch-base ../base.jsonl
+                                             download alerts.jsonl of the newest safetygate_alerts
+                                             version and print since=<its last alert date> (#65)
 Needs `az login`, the filled .env and the packages in azureml/setup/requirements.txt.
 
 Every new pull becomes the next version of its data asset (1, 2, ...). A pull that is
-already registered is not registered a second time.
+already registered is not registered a second time, and a weekly Safety Gate pull without new
+alerts (pull.json: new_alerts 0, #65) is not registered at all.
 """
 
 import argparse
@@ -50,7 +54,7 @@ def summarize_alerts(pull_dir: Path) -> dict[str, str]:
     with open(pull_dir / "alerts.jsonl", encoding="utf-8") as f:
         alerts = [json.loads(line) for line in f]
     dates = sorted(a["publication_date"] for a in alerts if a["publication_date"])
-    return {
+    tags = {
         "pull_date": pull_dir.name,
         "alerts": str(len(alerts)),
         "unique_alert_ids": str(len({a["alert_id"] for a in alerts})),
@@ -60,6 +64,12 @@ def summarize_alerts(pull_dir: Path) -> dict[str, str]:
         "source": SAFETYGATE_SOURCE,
         "licence": "CC0-1.0",
     }
+    pull = pull_dir / "pull.json"  # written by safetygate.py; new_alerts only with --base (#65)
+    if pull.exists():
+        summary = json.loads(pull.read_text(encoding="utf-8"))
+        if "new_alerts" in summary:
+            tags["new_alerts"] = str(summary["new_alerts"])
+    return tags
 
 
 def summarize_listings(pull_dir: Path) -> dict[str, str]:
@@ -112,10 +122,12 @@ class Source:
 
 SOURCES = {
     "safetygate": Source(
-        "safetygate_alerts", "alerts", "safetygate", ("alerts.jsonl", "list.xml", "reports/*.xml"),
+        "safetygate_alerts", "alerts", "safetygate",
+        ("alerts.jsonl", "list.xml", "reports/*.xml", "pull.json"),
         summarize_alerts,
-        "Safety Gate alerts pulled on {pull_date}: {alerts} alerts from {weekly_reports} weekly "
-        "reports. alerts.jsonl has one record per alert; list.xml and reports/ hold the raw XML. "
+        "Safety Gate alerts pulled on {pull_date}: {alerts} alerts in alerts.jsonl (one record "
+        "per alert); list.xml and reports/ hold the raw XML of the {weekly_reports} weekly "
+        "reports downloaded in this pull. "
         + SAFETYGATE_CREDIT,
     ),
     "abo_listings": Source(
@@ -152,6 +164,42 @@ def existing_versions(ml_client: MLClient, asset: str) -> list[Data]:
         return []
 
 
+def newest(versions: list[Data]) -> Data | None:
+    """The version with the highest whole number (None when there is none)."""
+    numbered = [v for v in versions if str(v.version).isdigit()]
+    return max(numbered, key=lambda v: int(v.version), default=None)
+
+
+def container_client(ml_client: MLClient, datastore: str) -> ContainerClient:
+    """A client for the datastore's blob container.
+
+    Asking for the datastore's secrets returns a short-lived SAS token (a limited, expiring
+    permission), not the storage account key. It is used in memory only, never printed.
+    """
+    store = ml_client.datastores.get(datastore, include_secrets=True)
+    secret = getattr(store.credentials, "sas_token", None) or store.credentials.account_key
+    return ContainerClient(
+        account_url=f"https://{store.account_name}.blob.{store.endpoint}",
+        container_name=store.container_name,
+        credential=secret,
+        # Upload bigger files in 4 MB blocks: a network hiccup then only repeats one block.
+        max_single_put_size=BLOCK_BYTES,
+        max_block_size=BLOCK_BYTES,
+    )
+
+
+def fetch_base(ml_client: MLClient, source: Source, target: Path) -> Data:
+    """Download alerts.jsonl of the newest version to `target` (the base of a weekly pull)."""
+    asset = newest(existing_versions(ml_client, source.asset))
+    if asset is None:
+        raise SystemExit(f"{source.asset} has no version yet: run a full pull first")
+    folder = asset.path.split("/paths/", 1)[1].rstrip("/")  # e.g. safetygate/2026-11-26
+    blob = container_client(ml_client, source.datastore).download_blob(f"{folder}/alerts.jsonl")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(blob.readall())
+    return asset
+
+
 def upload(files: list[Path], pull_dir: Path, folder: str, container: ContainerClient) -> None:
     """Upload the files to <folder>/<pull date>/... in the container, 8 at a time."""
 
@@ -170,8 +218,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Register a local pull as an Azure ML data asset.")
     parser.add_argument("source", nargs="?", default="safetygate", choices=sorted(SOURCES))
     parser.add_argument("--pull-date", help="pull folder name (default: the newest pull)")
+    parser.add_argument("--fetch-base", type=Path, metavar="FILE",
+                        help="only download alerts.jsonl of the newest version (#65)")
     args = parser.parse_args()
     source = SOURCES[args.source]
+
+    if args.fetch_base:
+        asset = fetch_base(get_ml_client(), source, args.fetch_base)
+        print(f"base = {source.asset} version {asset.version} "
+              f"({asset.tags.get('alerts')} alerts, pulled {asset.tags.get('pull_date')})")
+        print(f"since={asset.tags['last_alert_date']}")  # read by ingest.yml
+        return
 
     pulls = RAW_DIR / source.folder
     if args.pull_date:
@@ -182,6 +239,9 @@ def main() -> None:
     if pull_dir is None or not (pull_dir / source.patterns[0]).exists():
         raise SystemExit(f"no {source.patterns[0]} in {pulls}; run the ingest script first")
     tags = source.summarize(pull_dir)
+    if tags.get("new_alerts") == "0":
+        print(f"no new alerts in pull {pull_dir.name}: nothing registered")
+        return
 
     ml_client = get_ml_client()
     versions = existing_versions(ml_client, source.asset)
@@ -190,18 +250,7 @@ def main() -> None:
             print(f"pull {pull_dir.name} is already {source.asset} version {asset.version}")
             return
 
-    # Asking for the datastore's secrets returns a short-lived SAS token (a limited, expiring
-    # permission), not the storage account key. It is used in memory only, never printed.
-    store = ml_client.datastores.get(source.datastore, include_secrets=True)
-    secret = getattr(store.credentials, "sas_token", None) or store.credentials.account_key
-    container = ContainerClient(
-        account_url=f"https://{store.account_name}.blob.{store.endpoint}",
-        container_name=store.container_name,
-        credential=secret,
-        # Upload bigger files in 4 MB blocks: a network hiccup then only repeats one block.
-        max_single_put_size=BLOCK_BYTES,
-        max_block_size=BLOCK_BYTES,
-    )
+    container = container_client(ml_client, source.datastore)
     files = files_to_upload(pull_dir, source.patterns)
     upload(files, pull_dir, source.folder, container)
 
