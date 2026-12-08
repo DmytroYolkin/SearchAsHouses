@@ -5,8 +5,11 @@
 # 127.0.0.1 only (#2). Safety (public repo): workflow_dispatch only, never pull_request; only
 # people with write access can start it; the runner is online only while deploying.
 # The work is in searchashouses/k8s/deploy.ps1 (download bundle, build + push + import the
-# models image, kustomize overlay, kubectl apply, rollout, POST /screen, registry tag
-# stage=production on the deployed bundle).
+# models image, kustomize overlay, kubectl apply, rollout, POST /screen).
+# Three jobs (#60): staging (namespace searchashouses-staging) -> production (namespace
+# searchashouses; GitHub environment "production" waits for my approval) -> production-tag
+# (registry tag stage=production on the deployed bundle; it needs the Azure login, which only
+# the environment azure-ml has).
 name: Deploy
 
 on:
@@ -40,7 +43,7 @@ env:
   BASE_TAG: ${{ inputs.base_tag }} # empty: deploy.ps1 finds the newest base image (#170)
 
 jobs:
-  deploy:
+  staging:
     runs-on: [self-hosted, k8s]
     environment: azure-ml
     timeout-minutes: 60
@@ -72,10 +75,10 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: $env:TOKEN | docker login ghcr.io -u $env:ACTOR --password-stdin
 
-      - name: Deploy and smoke test
+      - name: Deploy to staging and smoke test
         run: |
           $base = if ($env:BASE_TAG) { "ghcr.io/dmytroyolkin/searchashouses-models:$env:BASE_TAG" } else { "" }
-          ./k8s/deploy.ps1 -BundleVersion $env:BUNDLE_VERSION -BaseImage $base -Push
+          ./k8s/deploy.ps1 -Overlay staging -BundleVersion $env:BUNDLE_VERSION -BaseImage $base -Push
 
       - name: Log out of GHCR
         if: always()
@@ -84,6 +87,58 @@ jobs:
       - name: Run summary
         if: always()
         run: |
-          $pods = kubectl --context k3d-searchashouses -n searchashouses get pods --no-headers | Out-String
-          @("## Deploy bundle $env:BUNDLE_VERSION", "", '```', $pods.Trim(), '```') |
+          $pods = kubectl --context k3d-searchashouses -n searchashouses-staging get pods --no-headers | Out-String
+          @("## Staging: bundle $env:BUNDLE_VERSION", "", '```', $pods.Trim(), '```') |
             Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+  production:
+    needs: staging
+    runs-on: [self-hosted, k8s]
+    environment: production # required reviewer: the job waits until I approve it (#60)
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+        working-directory: searchashouses
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Deploy to production and smoke test
+        # The staging job already built and imported the image into k3d: only apply + smoke test.
+        run: ./k8s/deploy.ps1 -Overlay production -BundleVersion $env:BUNDLE_VERSION -ImageReady -SkipFetch -NoTag
+
+      - name: Run summary
+        if: always()
+        run: |
+          $pods = kubectl --context k3d-searchashouses -n searchashouses get pods --no-headers | Out-String
+          @("## Production: bundle $env:BUNDLE_VERSION", "", '```', $pods.Trim(), '```') |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+  production-tag:
+    needs: production
+    runs-on: ubuntu-latest # only an Azure ML call, no cluster access needed
+    environment: azure-ml
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: searchashouses
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install the Azure ML SDK
+        run: python -m pip install --quiet -r azureml/setup/requirements.txt
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Tag the bundle as production (#59)
+        run: |
+          python services/models/production_tag.py --set "$BUNDLE_VERSION"
+          echo "Bundle $BUNDLE_VERSION is tagged stage=production." >> "$GITHUB_STEP_SUMMARY"

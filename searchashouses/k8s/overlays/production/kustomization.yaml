@@ -1,0 +1,8 @@
+# Production (#60): namespace searchashouses (the one used since #49, so its index volume and
+# database stay), gateway on the ingress http://localhost:8080. deploy.yml deploys here only
+# after the staging smoke test passed and I approved the job (GitHub environment "production").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: searchashouses
+resources:
+  - ../../base

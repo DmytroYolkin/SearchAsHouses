@@ -1,0 +1,17 @@
+# Staging (#60): the same app as production in its own namespace, with its own index volume and
+# database. Not on the ingress (port 8080 belongs to production): test it with
+#   kubectl -n searchashouses-staging port-forward svc/gateway 18000:8000
+# deploy.yml deploys here first; production follows only after a manual approval.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: searchashouses-staging
+resources:
+  - ../../base
+patches:
+  - target: {kind: Ingress, name: gateway}
+    patch: |
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: gateway
