@@ -154,3 +154,33 @@ def test_country_metrics_group_small_countries_and_name_the_largest_gap():
     assert out["matcher_country_recall_at_10_gap"] == 100.0
     assert table["largest_flag_rate_gap"] == {"low": "other", "high": "unknown", "points": 100.0}
     assert ev.country_slug("Türkiye") == "t_rkiye"
+
+
+def test_deploy_flag_compares_with_production_on_the_same_rows():
+    import evaluate as ev
+
+    # Production matcher on the same test pairs: finds A1 and A3 but not A2 (#59).
+    pairs = [{"query": "q1", "alert_id": "A1", "label": 1, "view": "title"},
+             {"query": "q2", "alert_id": "A2", "label": 1, "view": "title"},
+             {"query": "q3", "alert_id": "A3", "label": 1, "view": "title", "lang": "nl"},
+             {"query": "n1", "alert_id": None, "label": 0, "view": "listing"}]
+    production_rows = ev.to_rows(pairs, [[("A1", 0.9)], [("A7", 0.8)], [("A3", 0.7)],
+                                         [("A5", 0.6)]])
+    better = {"matcher_recall_at_10": 1.0, "matcher_precision": 1.0}
+    out = ev.compare_with_production(better, production_rows)
+    assert out["production_recall_at_10"] == 2 / 3 and out["deploy_flag"] == 1
+    same = {"matcher_recall_at_10": 2 / 3, "matcher_precision": 1.0}
+    assert ev.compare_with_production(same, production_rows)["deploy_flag"] == 0  # no gain
+    assert ev.compare_with_production(same, None) == {"deploy_flag": 1}  # no production yet
+
+
+def test_bundle_root_finds_the_nested_bundle(tmp_path):
+    import evaluate as ev
+    import pytest
+
+    nested = tmp_path / "searchashouses-bundle" / "4" / "bundle"
+    (nested / "matcher").mkdir(parents=True)
+    (nested / "bundle.json").write_text("{}", encoding="utf-8")
+    assert ev.bundle_root(tmp_path) == nested
+    with pytest.raises(SystemExit):
+        ev.bundle_root(nested / "matcher")

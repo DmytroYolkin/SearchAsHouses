@@ -1,10 +1,12 @@
 # Deploy (issue #58): puts one registered searchashouses-bundle into the local k3d cluster and
-# smoke-tests it. Started by hand (later also by train.yml when the deploy flag is true, #59).
+# smoke-tests it. Started by hand or by train.yml when the deploy flag is true (#59); a started
+# run waits in the queue until the laptop runner is online (GitHub drops it after 24 hours).
 # Runs on the self-hosted runner on the laptop (#57), because the cluster API listens on
 # 127.0.0.1 only (#2). Safety (public repo): workflow_dispatch only, never pull_request; only
 # people with write access can start it; the runner is online only while deploying.
 # The work is in searchashouses/k8s/deploy.ps1 (download bundle, build + push + import the
-# models image, kustomize overlay, kubectl apply, rollout, POST /screen).
+# models image, kustomize overlay, kubectl apply, rollout, POST /screen, registry tag
+# stage=production on the deployed bundle).
 name: Deploy
 
 on:

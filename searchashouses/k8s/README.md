@@ -53,3 +53,6 @@ powershell -File k8s/deploy.ps1 -BundleVersion 4 -BaseImage searchashouses-model
 3. `k3d image import --mode direct` (the default mode failed on the 2.6 GB image; ~8 min). `-ImageReady` skips build, push and import.
 4. A generated overlay `k8s/.deploy/` (git-ignored) = `k8s/base` with that models image; `kubectl apply -k k8s/.deploy`; wait for the rollout. The init container copies the new bundle's index to the PersistentVolume (#51).
 5. Smoke test: POST `/screen` with `data/samples/listing_nl.json` through the ingress must answer 200 with `bundle_version` = `<v>`.
+6. `services/models/production_tag.py --set <v>` moves the registry tag `stage=production` to this bundle (#59).
+
+**Deploy gate (#59):** train.yml passes the bundle tagged `stage=production` to evaluate, which scores both matchers on the same test set. Only when the deploy flag is true (higher recall@10, no lower precision) does train.yml start deploy.yml with the new bundle version; the run waits until the laptop runner is started (`k8s/start_runner.ps1`, GitHub drops a queued job after 24 hours). Check the production version with `python services/models/production_tag.py`.

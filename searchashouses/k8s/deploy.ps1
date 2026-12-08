@@ -9,6 +9,8 @@
 #      then kubectl apply -k and wait for the rollout. The models pod's init container copies the
 #      bundle's FAISS index to the PersistentVolume because the bundle version changed (#51).
 #   5. smoke test: POST /screen through the ingress must answer 200 with this bundle version.
+#   6. registry tag stage=production moves to this version (production_tag.py, #59): train.yml
+#      compares the next bundle with it (the deploy flag).
 param(
     [Parameter(Mandatory = $true)] [string]$BundleVersion,
     [string]$BaseImage = "ghcr.io/dmytroyolkin/searchashouses-models:4f3c117817c510dbdd6aa2b03a0d6fc19c2a5d5f",
@@ -79,5 +81,8 @@ if ($null -eq $answer) { throw "smoke test: POST /screen did not answer 200" }
 Write-Output ("  verdict {0}, top score {1:N3}, bundle {2}, {3} ms" -f $answer.verdict, $answer.top_score, $answer.bundle_version, $answer.latency_ms)
 if ("$($answer.bundle_version)" -ne $BundleVersion) {
     throw "smoke test: the gateway answers with bundle $($answer.bundle_version), not $BundleVersion"
+}
+Invoke-Native "Tag bundle $BundleVersion as production" {
+    & $Python services/models/production_tag.py --set $BundleVersion
 }
 Write-Output "Deployed bundle $BundleVersion ($Image)."

@@ -38,3 +38,18 @@ def test_a_failed_status_check_logs_in_again_and_retries():
     assert "if ! status=$(az ml job show" in script
     retry = script.split("if ! status=$(az ml job show", 1)[1]
     assert retry.index(RELOGIN) < retry.index("az ml job show")
+
+
+def test_evaluate_gets_the_production_bundle():
+    # #59: the bundle tagged stage=production goes to evaluate, as a short datastore path.
+    assert "tags.stage=='production'" in STEPS["Find the production bundle"]["run"]
+    assert "${path#*/datastores/}" in STEPS["Find the production bundle"]["run"]
+    assert "jobs.evaluate.inputs.production.path" in STEPS["Submit the training pipeline"]["run"]
+
+
+def test_deploy_starts_only_with_the_deploy_flag():
+    step = STEPS["Start the deploy if the deploy flag is true"]
+    assert '"$DEPLOY_FLAG" = "1"' in step["run"] and "gh workflow run deploy.yml" in step["run"]
+    assert "Deploy skipped" in step["run"]
+    assert WORKFLOW["permissions"]["actions"] == "write"
+    assert "DEPLOY_FLAG=" in STEPS["Metrics table in the run summary"]["run"]

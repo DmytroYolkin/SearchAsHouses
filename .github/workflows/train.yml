@@ -3,6 +3,8 @@
 # environments. Logs in with OIDC (#1): no stored password; the environment "azure-ml" can only
 # be used from main. The repo is public: steps print job names, statuses and metrics only
 # (the subscription ID is a secret, so GitHub masks it if an error message shows it).
+# Deploy gate (#59): evaluate compares the new matcher with the bundle tagged stage=production on
+# the same test set; only when the deploy flag is true does this workflow start deploy.yml.
 name: Train
 
 on:
@@ -21,6 +23,7 @@ on:
 permissions:
   contents: read
   id-token: write # for the OIDC login
+  actions: write # to start deploy.yml when the deploy flag is true (#59)
 
 # One training run at a time; a newer run cancels the older one (its Azure job too, see below).
 concurrency:
@@ -62,12 +65,34 @@ jobs:
               --query "{name:name, version:version}" -o tsv --only-show-errors
           done
 
+      - name: Find the production bundle
+        run: |
+          # deploy.ps1 tags the bundle that runs in the cluster with stage=production (#59).
+          prod=$(az ml model list -n searchashouses-bundle \
+            --query "[?tags.stage=='production'].version | [0]" -o tsv)
+          echo "PRODUCTION=$prod" >> "$GITHUB_ENV"
+          if [ -n "$prod" ]; then
+            path=$(az ml model show -n searchashouses-bundle -v "$prod" --query path -o tsv)
+            # azureml://subscriptions/<id>/.../datastores/<store>/paths/<folder> -> the short
+            # datastore form, so the subscription ID is not part of any argument or log.
+            echo "PRODUCTION_PATH=azureml://datastores/${path#*/datastores/}" >> "$GITHUB_ENV"
+          fi
+          echo "Production bundle: ${prod:-none}"
+
       - name: Submit the training pipeline
         run: |
+          # evaluate scores the production matcher on the same test set (#59). The pipeline file
+          # has no production input (it is optional), so --set adds it to the evaluate step.
+          production=()
+          if [ -n "$PRODUCTION_PATH" ]; then
+            production=(jobs.evaluate.inputs.production.type=uri_folder
+                        "jobs.evaluate.inputs.production.path=$PRODUCTION_PATH")
+          fi
           job=$(az ml job create -f "$PIPELINE" --query name -o tsv --only-show-errors \
-            --set inputs.git_commit="$GITHUB_SHA" inputs.matcher_max_pairs="$MAX_PAIRS")
+            --set inputs.git_commit="$GITHUB_SHA" inputs.matcher_max_pairs="$MAX_PAIRS" \
+            "${production[@]}")
           echo "JOB_NAME=$job" >> "$GITHUB_ENV"
-          echo "Submitted $job (matcher_max_pairs=$MAX_PAIRS)"
+          echo "Submitted $job (matcher_max_pairs=$MAX_PAIRS, production bundle ${PRODUCTION:-none})"
 
       - name: Wait for the pipeline
         run: |
@@ -111,6 +136,12 @@ jobs:
           print(f"## Training run {os.environ['JOB_NAME']}")
           print(f"searchashouses-bundle version **{sys.argv[1]}**, commit `{os.environ['GITHUB_SHA'][:7]}`, "
                 f"matcher pairs {os.environ['MAX_PAIRS']} (0 = all), deploy flag **{report['deploy_flag']}**\n")
+          if "production_recall_at_10" in report:  # #59: both matchers on the same test set
+              print(f"Production bundle {os.environ['PRODUCTION']} on the same test set: recall@10 "
+                    f"{show('production_recall_at_10')} (new {show('matcher_recall_at_10')}), precision "
+                    f"{show('production_precision')} (new {show('matcher_precision')})\n")
+          with open(os.environ["GITHUB_ENV"], "a") as env:  # for the deploy step
+              env.write(f"BUNDLE={sys.argv[1]}\nDEPLOY_FLAG={report['deploy_flag']}\n")
           print("| Method | recall@10 | EN | NL | FR | language gap (points) | precision | false flags / 1,000 |")
           print("|---|---|---|---|---|---|---|---|")
           for method in ("matcher", "bm25", "code"):
@@ -133,6 +164,20 @@ jobs:
               if gap:
                   print(f"\nLargest recall gap: {gap['low']} vs {gap['high']}, {gap['points']:.1f} points")
           EOF
+
+      - name: Start the deploy if the deploy flag is true
+        env:
+          GH_TOKEN: ${{ github.token }} # may start a workflow_dispatch run (needs actions: write)
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$DEPLOY_FLAG" = "1" ] && [ -n "$BUNDLE" ]; then
+            gh workflow run deploy.yml --ref main -f bundle_version="$BUNDLE"
+            msg="Deploy started for bundle $BUNDLE (Actions > Deploy; it waits for the laptop runner)."
+          else
+            msg="Deploy skipped: the deploy flag is false, bundle ${BUNDLE:-none} is not better than production bundle ${PRODUCTION:-none}."
+          fi
+          echo "$msg"
+          printf '\n**%s**\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cancel the Azure job if this run was cancelled
         if: cancelled() && env.JOB_NAME != ''
