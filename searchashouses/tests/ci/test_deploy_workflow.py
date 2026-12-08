@@ -5,7 +5,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-WORKFLOW = yaml.safe_load((ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8"))
+WORKFLOW_FILE = ROOT / ".github" / "workflows" / "deploy.yml"
+WORKFLOW = yaml.safe_load(WORKFLOW_FILE.read_text(encoding="utf-8"))
 SCRIPT = (ROOT / "searchashouses" / "k8s" / "deploy.ps1").read_text(encoding="utf-8")
 
 
