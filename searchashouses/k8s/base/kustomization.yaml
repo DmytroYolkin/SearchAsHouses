@@ -10,7 +10,8 @@ resources:
   - llm-guard.yaml
   - gateway.yaml
   - postgres.yaml
-# The image tags in one place; deploy.yml (#58) changes them, and #48 points them to GHCR.
+# The image tags in one place. k8s/deploy.ps1 (deploy.yml, #58) overrides the models image in a
+# generated overlay (k8s/.deploy/, git-ignored) with ghcr.io/.../searchashouses-models:bundle-<v>.
 images:
   - name: searchashouses-models
     newTag: "2"

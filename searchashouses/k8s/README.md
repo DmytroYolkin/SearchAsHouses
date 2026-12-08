@@ -40,3 +40,16 @@ Safety rules (public repo):
 - Settings > Actions > "Approval for running fork pull request workflows from contributors" = **all external contributors**.
 - Only `push`, `workflow_dispatch` and `schedule` workflows may use `runs-on: [self-hosted, ...]`; no workflow uses `pull_request_target`. `tests/ci/test_self_hosted_runner.py` checks both in CI.
 - The runner check checks out no code; it only runs kubectl.
+
+## Deploy a bundle (#58)
+`k8s/deploy.ps1` does the whole deploy; `deploy.yml` (Actions > Deploy > Run workflow, input `bundle_version`) runs it on the runner with `-Push`. By hand, from `searchashouses/` (needs `az login` for the download):
+
+```powershell
+powershell -File k8s/deploy.ps1 -BundleVersion 4 -BaseImage searchashouses-models-base:local
+```
+
+1. `fetch_bundle.py --version <v>` -> `services/models/bundle/` (skip with `-SkipFetch`).
+2. `docker build -f services/models/Dockerfile.bundle` on the base image -> `ghcr.io/dmytroyolkin/searchashouses-models:bundle-<v>`; `-Push` pushes it to GHCR.
+3. `k3d image import --mode direct` (the default mode failed on the 2.6 GB image; ~8 min). `-ImageReady` skips build, push and import.
+4. A generated overlay `k8s/.deploy/` (git-ignored) = `k8s/base` with that models image; `kubectl apply -k k8s/.deploy`; wait for the rollout. The init container copies the new bundle's index to the PersistentVolume (#51).
+5. Smoke test: POST `/screen` with `data/samples/listing_nl.json` through the ingress must answer 200 with `bundle_version` = `<v>`.

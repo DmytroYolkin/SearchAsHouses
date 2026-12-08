@@ -1,0 +1,83 @@
+# Deploy (issue #58): puts one registered searchashouses-bundle into the local k3d cluster and
+# smoke-tests it. Started by hand (later also by train.yml when the deploy flag is true, #59).
+# Runs on the self-hosted runner on the laptop (#57), because the cluster API listens on
+# 127.0.0.1 only (#2). Safety (public repo): workflow_dispatch only, never pull_request; only
+# people with write access can start it; the runner is online only while deploying.
+# The work is in searchashouses/k8s/deploy.ps1 (download bundle, build + push + import the
+# models image, kustomize overlay, kubectl apply, rollout, POST /screen).
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_version:
+        description: "searchashouses-bundle version to deploy"
+        required: true
+      base_tag:
+        description: "Tag of the models base image in GHCR (a commit SHA pushed by images.yml)"
+        default: "4f3c117817c510dbdd6aa2b03a0d6fc19c2a5d5f"
+
+permissions:
+  contents: read
+  id-token: write # OIDC login to Azure (#1), to download the bundle
+  packages: write # push the models image with the bundle to GHCR
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false # never stop a rollout halfway
+
+env:
+  # For azureml/setup/azure_config.py (no .env in the runner's checkout). Only the ID is secret.
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_RESOURCE_GROUP: rg-searchashouses
+  AZUREML_WORKSPACE: mlw-searchashouses
+  AZURE_LOCATION: swedencentral
+  # Keep this job's az login apart from the laptop user's own login.
+  AZURE_CONFIG_DIR: ${{ github.workspace }}/../azure-config-deploy
+  BUNDLE_VERSION: ${{ inputs.bundle_version }}
+  BASE_IMAGE: ghcr.io/dmytroyolkin/searchashouses-models:${{ inputs.base_tag }}
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, k8s]
+    environment: azure-ml
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+        working-directory: searchashouses
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install the Azure ML SDK (for fetch_bundle.py)
+        run: python -m pip install --quiet -r azureml/setup/requirements.txt
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: $env:TOKEN | docker login ghcr.io -u $env:ACTOR --password-stdin
+
+      - name: Deploy and smoke test
+        run: ./k8s/deploy.ps1 -BundleVersion $env:BUNDLE_VERSION -BaseImage $env:BASE_IMAGE -Push
+
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
+
+      - name: Run summary
+        if: always()
+        run: |
+          $pods = kubectl --context k3d-searchashouses -n searchashouses get pods --no-headers | Out-String
+          @("## Deploy bundle $env:BUNDLE_VERSION", "", '```', $pods.Trim(), '```') |
+            Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
