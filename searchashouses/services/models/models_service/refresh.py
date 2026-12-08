@@ -77,7 +77,8 @@ def new_alerts(raw_alerts: list[dict], known_ids: set[str]) -> tuple[list[str], 
     over all alerts, and the origin pattern needs every origin country (build_pairs).
     """
     cleaned, _ = clean_alerts(raw_alerts)
-    pattern = origin_pattern({a["country_of_origin"] for a in cleaned if a.get("country_of_origin")})
+    countries = {a["country_of_origin"] for a in cleaned if a.get("country_of_origin")}
+    pattern = origin_pattern(countries)
     fresh = [a for a in cleaned if a["alert_id"] not in known_ids]
     documents = [{"alert_id": a["alert_id"], "category": a.get("category"),
                   "risk_types": a.get("risk_types") or [],
