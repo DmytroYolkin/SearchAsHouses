@@ -30,14 +30,14 @@ Tests (from the repo root): `pytest searchashouses/tests/services/test_models.py
 
 ## Docker images (#39, #48)
 Two Dockerfiles, so the 1 GB bundle never goes to GHCR with the code:
-- `Dockerfile` builds the **base image**: python:3.11-slim, CPU torch, the code, no bundle (1.58 GB). CI builds it and pushes it to GHCR (`images.yml`).
+- `Dockerfile` builds the **base image**: python:3.11-slim, CPU torch, the code, no bundle (1.58 GB). CI builds it and pushes it to GHCR (`images.yml`). Its context is `searchashouses/` (#66): it also copies `validate_alerts.py`, `build_pairs.py` and `build_index.py` into `/app/components/` for the index refresh.
 - `Dockerfile.bundle` builds on a base image and only adds one registered bundle in `/bundle` (2.58 GB in total). deploy.yml (#58) will build it with the bundle version that has `deploy_flag=true`.
-- `Dockerfile.bundle.dockerignore` sends only `bundle/` to that build. `.dockerignore` keeps `bundle/` out of the base build.
+- `Dockerfile.bundle.dockerignore` sends only `bundle/` to that build. `Dockerfile.dockerignore` sends only the service code and those three files to the base build.
 
 ```bash
 # from searchashouses/ (fetch_bundle.py needs an az login; it downloads about 1 GB into the git-ignored services/models/bundle/)
 python services/models/fetch_bundle.py --version 2
-docker build -t searchashouses-models-base:local services/models
+docker build -f services/models/Dockerfile -t searchashouses-models-base:local .
 docker build -f services/models/Dockerfile.bundle -t searchashouses-models:2 services/models
 docker run --rm -p 8001:8001 searchashouses-models:2
 curl localhost:8001/health      # {"status":"ok","bundle_version":"2",...}
@@ -45,3 +45,13 @@ curl localhost:8001/health      # {"status":"ok","bundle_version":"2",...}
 - `fetch_bundle.py`: `ml_client.models.download`, then copies the folder that holds `bundle.json` to `bundle/` and writes `BUNDLE_VERSION.txt`.
 - The image runs as the non-root user `app`, works offline (`HF_HUB_OFFLINE`), and reads `BUNDLE_VERSION` from the bundle at start.
 - Start-up about 16 s; about 970 MB of memory.
+
+## Weekly index refresh (#66)
+`models_service/refresh.py` runs in the CronJob `refresh-index` (k8s/base/refresh-index.yaml), Friday 20:00 UTC, two hours after ingest.yml (#65):
+1. reads `alerts.jsonl` of the newest pull folder `safetygate/<date>/` in the `alerts` container with a read-only SAS token (Secret `alerts-reader`);
+2. cleans the whole snapshot with `validate_alerts.clean_alerts`, builds the alert text with `build_pairs.alert_text` and the references with `build_index.make_references`, so new alerts look exactly like the ones from training;
+3. encodes only the alerts that are not in the index yet, with the matcher of the bundle in the image, and appends them;
+4. writes `alerts.jsonl`, then `alerts.faiss`, then `index_info.json` (each to a .tmp file + rename) and calls `POST /reload-index`.
+
+It refuses to touch an index that belongs to another bundle (`BUNDLE_VERSION.txt` on the volume differs). `/model-info` shows `index: {alerts, refreshed_at, source, added}`.
+Tests: `pytest searchashouses/tests/services/test_refresh_index.py`

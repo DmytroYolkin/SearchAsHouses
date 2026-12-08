@@ -60,3 +60,10 @@ powershell -File k8s/deploy.ps1 -Overlay production -BundleVersion 4 -ImageReady
 **Staging and production (#60):** two namespaces from `overlays/staging` (`searchashouses-staging`, own index volume and database, not on the ingress) and `overlays/production` (`searchashouses`, ingress `http://localhost:8080`). Secrets per namespace: `bash searchashouses/k8s/create_secret.sh searchashouses-staging`. deploy.yml has three jobs: `staging` (build, push, import, deploy, smoke test) -> `production` (GitHub environment `production`: the run waits until I click "Approve and deploy"; then apply + smoke test with the imported image, no Azure login) -> `production-tag` (GitHub-hosted, environment `azure-ml`: moves the registry tag).
 
 **Deploy gate (#59):** train.yml passes the bundle tagged `stage=production` to evaluate, which scores both matchers on the same test set. Only when the deploy flag is true (higher recall@10, no lower precision) does train.yml start deploy.yml with the new bundle version; the run waits until the laptop runner is started (`k8s/start_runner.ps1`, GitHub drops a queued job after 24 hours). Check the production version with `python services/models/production_tag.py`.
+
+## Weekly index refresh (#66)
+CronJob `refresh-index` (`base/refresh-index.yaml`): Fridays 20:00 UTC, the models image (same matcher as the running bundle) on the `models-index` volume; `concurrencyPolicy: Forbid`; a run missed while the laptop was off starts within 3 days (`startingDeadlineSeconds`).
+
+- Secret once (and every 90 days), from the repo root after `az login`: `bash searchashouses/k8s/create_alerts_secret.sh` -> Secret `alerts-reader` with `ALERTS_CONTAINER_URL` and a SAS token (read + list on the `alerts` container only, HTTPS only), tied to the stored access policy `refresh-index`; deleting that policy revokes the token.
+- Run now: `kubectl -n searchashouses create job --from=cronjob/refresh-index manual-1`, then `kubectl -n searchashouses logs job/manual-1`.
+- Check: `curl http://127.0.0.1:8080/model-info` -> `index.refreshed_at`, `index.alerts`.

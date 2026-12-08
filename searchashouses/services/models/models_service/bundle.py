@@ -29,6 +29,20 @@ class Bundle:
     thresholds: dict  # label -> decision threshold
     tags: dict = field(default_factory=dict)
     version: str = "unknown"
+    index_folder: Path | None = None  # where reload_index() reads the index again (#66)
+    index_info: dict = field(default_factory=dict)  # index_info.json of the last refresh (#66)
+
+    def reload_index(self) -> dict:
+        """Read the index again from index_folder, after the refresh-index CronJob added alerts.
+
+        The CronJob only appends rows, so swapping references first and the index second never
+        maps a row to the wrong alert.
+        """
+        if self.index_folder is None:
+            raise RuntimeError("this bundle was not loaded from a folder")
+        index, references, info = read_index(self.index_folder)
+        self.references, self.index, self.index_info = references, index, info
+        return {"alerts": index.ntotal, **info}
 
     def candidates(self, text: str, k: int = 20) -> list[dict]:
         """The k alerts nearest to the text, best first, with their cosine similarity."""
@@ -50,6 +64,13 @@ class Bundle:
 def read_jsonl(path: Path) -> list[dict]:
     with path.open(encoding="utf-8") as handle:
         return [json.loads(line) for line in handle if line.strip()]
+
+
+def read_index(folder: Path) -> tuple[faiss.Index, list[dict], dict]:
+    """(index, references, refresh info) of an index folder; info is {} before the first refresh."""
+    info_path = folder / "index_info.json"
+    info = json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else {}
+    return faiss.read_index(str(folder / "alerts.faiss")), read_jsonl(folder / "alerts.jsonl"), info
 
 
 def load_matcher(folder: Path):
@@ -94,8 +115,9 @@ def from_folder(folder: Path, version: str = "unknown", index_folder: Path | Non
     index_folder = Path(index_folder) if index_folder else folder / "index"
     hazard_probs, config = load_hazard(folder / "hazard")
     manifest = json.loads((folder / "bundle.json").read_text(encoding="utf-8"))
+    index, references, info = read_index(index_folder)
     return Bundle(encode=load_matcher(folder / "matcher"), hazard_probs=hazard_probs,
-                  index=faiss.read_index(str(index_folder / "alerts.faiss")),
-                  references=read_jsonl(index_folder / "alerts.jsonl"),
+                  index=index, references=references,
                   labels=config["labels"], thresholds=config["thresholds"],
-                  tags=manifest.get("tags", {}), version=version)
+                  tags=manifest.get("tags", {}), version=version,
+                  index_folder=index_folder, index_info=info)
