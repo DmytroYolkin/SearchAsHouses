@@ -66,3 +66,15 @@ def test_report_list_and_date_filter():
     )
     since = safetygate.reports_since(reports, date(2026, 11, 13))
     assert [r["reference"] for r in since] == ["Report-2026-46", "Report-2026-45"]
+
+
+def test_weekly_pull_adds_only_new_alert_ids_to_the_base():
+    """#65: the weekly snapshot = all base alerts + alerts with a new ID (overlap skipped)."""
+    base = [{"alert_id": "A1", "product": "old"}, {"alert_id": "A2"}]
+    pulled = [{"alert_id": "A2", "product": "same alert again"}, {"alert_id": "A3"},
+              {"alert_id": "A3"}, {"alert_id": "A4"}]
+    snapshot, new = safetygate.add_new_alerts(base, pulled)
+    assert [a["alert_id"] for a in snapshot] == ["A1", "A2", "A3", "A4"]
+    assert new == 2
+    assert snapshot[1] == {"alert_id": "A2"}  # base records are kept as they were
+    assert safetygate.add_new_alerts(base, pulled[:1]) == (base, 0)  # nothing new

@@ -15,12 +15,14 @@ Run: `python ingest/safetygate.py --since 2024-01-01`
 
 A second run on the same day reuses the reports already downloaded. Test: `pytest tests/ingest/test_safetygate.py`.
 
+Weekly update (#65): `python ingest/safetygate.py --since <date> --base <alerts.jsonl of the newest version>` keeps every base alert and adds the alerts whose ID is new, so each data asset version is a full snapshot (training needs one version only). `pull.json` in the pull folder holds `since`, `weekly_reports`, `pulled_alerts`, `base_alerts` and `new_alerts`.
+
 ## register.py
 Uploads one local pull to its datastore and registers it as the next version of a data asset (type `uri_folder`), tagged with the pull date, counts, source and licence. A pull that is already registered is skipped. Uploads use the datastore's short-lived SAS token, 4 MB blocks and 8 files at a time.
 
 | Source (argument) | Data asset | Datastore / folder | Files uploaded |
 |---|---|---|---|
-| `safetygate` (default) | `safetygate_alerts` | `alerts` / `safetygate/<pull date>/` | `alerts.jsonl`, `list.xml`, `reports/*.xml` |
+| `safetygate` (default) | `safetygate_alerts` | `alerts` / `safetygate/<pull date>/` | `alerts.jsonl`, `list.xml`, `reports/*.xml`, `pull.json` |
 | `abo_listings` | `abo_listings` | `listings` / `abo/<pull date>/` | `listings.jsonl` |
 | `abo_photos` | `abo_photos` | `images` / `abo/<pull date>/` | `photo_subset.csv`, `images/**/*.jpg` |
 
@@ -28,6 +30,15 @@ Needs `az login`, the filled `.env` and `pip install -r azureml/setup/requiremen
 
 Run: `python ingest/register.py [safetygate|abo_listings|abo_photos] [--pull-date YYYY-MM-DD]` (default: the newest pull)
 Check: `az ml data show -n <data asset> --version 1`. Test: `pytest tests/ingest/test_register.py`.
+
+A weekly Safety Gate pull with `new_alerts` 0 in `pull.json` is not registered ("no new alerts"); otherwise the version gets the extra tag `new_alerts`. `python ingest/register.py --fetch-base FILE` downloads `alerts.jsonl` of the newest `safetygate_alerts` version and prints `since=<its last alert date>`.
+
+## The Friday run (`.github/workflows/ingest.yml`, #65)
+Fridays 18:00 UTC and by hand (Actions > Ingest > Run workflow), on a GitHub-hosted runner with the OIDC login (#1, environment `azure-ml`, main only):
+1. `register.py --fetch-base ../base/alerts.jsonl` -> the newest version and `since`.
+2. `safetygate.py --since $SINCE --base ../base/alerts.jsonl` -> the snapshot + `pull.json`.
+3. `register.py safetygate` -> version N+1, or "no new alerts" and nothing registered.
+The run summary shows the base version, `pull.json` and the result. Training keeps the version pinned in `train_pipeline.yml` until it is changed; new alerts reach the served index through the refresh-index CronJob (#66).
 
 ## abo.py
 Downloads and parses the Amazon Berkeley Objects listings (CC BY 4.0, see the data credits in `../README.md`) and picks a reproducible photo subset. Standard library only; reuses `download()` from `safetygate.py`.
