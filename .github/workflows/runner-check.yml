@@ -21,6 +21,9 @@ jobs:
     runs-on: [self-hosted, k8s]
     timeout-minutes: 5
     steps:
+      - name: Which runner
+        shell: powershell
+        run: Write-Output "Runner $env:RUNNER_NAME on $env:RUNNER_OS"
       - name: kubectl get nodes
         shell: powershell
         run: kubectl --context k3d-searchashouses get nodes
