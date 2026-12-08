@@ -107,7 +107,7 @@ def test_models_down_is_503_and_health_degraded():
 def test_health_and_model_info():
     with client_for(FakeServices()) as client:
         assert client.get("/health").json() == {"status": "ok", "models": "ok", "llm_guard": "ok"}
-        assert client.get("/model-info").json() == INFO
+        assert client.get("/model-info").json() == {**INFO, "guardrail_counts": None}  # no db
 
 
 @pytest.mark.parametrize("change", [

@@ -1,4 +1,4 @@
-"""The gateway's database (#55, #56): screenings and officer decisions.
+"""The gateway's database (#55, #56, #63): screenings, officer decisions, guardrail events.
 
 SQLAlchemy Core, so the same code runs on Postgres in the cluster and on a temporary SQLite
 file in the tests. No personal data: a screening stores the listing id, the verdict, the alert
@@ -25,6 +25,7 @@ from sqlalchemy import (
     Table,
     Text,
     create_engine,
+    func,
     insert,
     select,
 )
@@ -56,6 +57,17 @@ officer_decisions = Table(
     Column("matched_alert_id", String(30)),  # the alert the officer confirms, if any
     Column("risk_types", JSON),  # the risk types the officer confirms
     Column("comment", Text),  # free text; officers are asked not to write personal data
+)
+
+
+guardrail_events = Table(  # G8 (#63): one row per guardrail trigger, see gateway/g8_events.py
+    "guardrail_events", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("screening_id", String(36), ForeignKey("screenings.id"), index=True),
+    Column("listing_id", String(100), nullable=False, index=True),
+    Column("guardrail", String(4), nullable=False, index=True),  # G1 ... G7
+    Column("action", String(200), nullable=False),  # what was done; never listing text
 )
 
 
@@ -98,6 +110,23 @@ class Store:
             result = conn.execute(insert(officer_decisions).values(
                 screening_id=screening_id, created_at=datetime.now(timezone.utc), **decision))
         return result.inserted_primary_key[0]
+
+    def add_events(self, screening_id: str | None, listing_id: str, events: list[dict]) -> None:
+        """One guardrail_events row per event (G8)."""
+        if not events:
+            return
+        now = datetime.now(timezone.utc)
+        with self.engine.begin() as conn:
+            conn.execute(insert(guardrail_events), [
+                {"created_at": now, "screening_id": screening_id, "listing_id": listing_id,
+                 **event} for event in events])
+
+    def guardrail_counts(self) -> dict[str, int]:
+        """Number of events per guardrail, e.g. {"G1": 12, "G2": 3}."""
+        query = (select(guardrail_events.c.guardrail, func.count())
+                 .group_by(guardrail_events.c.guardrail).order_by(guardrail_events.c.guardrail))
+        with self.engine.connect() as conn:
+            return {guardrail: count for guardrail, count in conn.execute(query)}
 
     def count(self, table: Table) -> int:
         with self.engine.connect() as conn:
