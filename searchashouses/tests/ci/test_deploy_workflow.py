@@ -69,7 +69,9 @@ def test_a_new_image_under_the_same_tag_changes_the_pod_templates():
     for item in overlay["patches"]:
         patch = yaml.safe_load(item["patch"])
         spec = patch["spec"]
-        template = spec["jobTemplate"]["spec"]["template"] if "jobTemplate" in spec else spec["template"]
+        if "jobTemplate" in spec:  # CronJob
+            spec = spec["jobTemplate"]["spec"]
+        template = spec["template"]
         patched[(patch["kind"], patch["metadata"]["name"])] = template["metadata"]["annotations"]
     expected = {"searchashouses/models-image-id": image_id}
     assert patched == {("Deployment", "models"): expected, ("CronJob", "refresh-index"): expected}
