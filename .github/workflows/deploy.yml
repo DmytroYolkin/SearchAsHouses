@@ -56,9 +56,14 @@ jobs:
         with:
           fetch-depth: 0 # deploy.ps1 reads the history to find the newest base image (#170)
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
+      - name: Python venv from the laptop's Python 3.11 (#176)
+        # No actions/setup-python on the laptop runner: it installs Python for the whole machine
+        # and removed the laptop's Python registry entries (run 48179211762). A venv in the job's
+        # temp folder changes nothing outside the runner.
+        run: |
+          py -3.11 -m venv "$env:RUNNER_TEMP\venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Encoding ascii $env:GITHUB_PATH "$env:RUNNER_TEMP\venv\Scripts"
 
       - name: Install the Azure ML SDK (for fetch_bundle.py)
         run: python -m pip install --quiet -r azureml/setup/requirements.txt
