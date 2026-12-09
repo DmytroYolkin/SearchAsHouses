@@ -7,8 +7,10 @@
 #      Without -BaseImage: the newest base image images.yml pushed from main (#170).
 #   3. push it to GHCR (-Push, needs docker login ghcr.io) and import it into k3d (no 2.6 GB pull)
 #   4. kustomize: a generated overlay k8s/.deploy/<overlay>/ (git-ignored) = k8s/overlays/<overlay>
-#      (staging or production, #60) with that image, then kubectl apply -k and wait for the rollout. The models pod's init container copies the
-#      bundle's FAISS index to the PersistentVolume because the bundle version changed (#51).
+#      (staging or production, #60) with that image and the newest gateway and llm-guard images
+#      from GHCR (#181; the k3d nodes pull them, the packages are public), then kubectl apply -k
+#      and wait for the rollout. The models pod's init container copies the bundle's FAISS index
+#      to the PersistentVolume because the bundle version changed (#51).
 #   5. smoke test: POST /screen must answer 200 with this bundle version (production: through the
 #      ingress; staging: through a kubectl port-forward, staging is not on the ingress).
 #   6. production only, unless -NoTag: registry tag stage=production moves to this version
@@ -18,6 +20,8 @@ param(
     [Parameter(Mandatory = $true)] [string]$BundleVersion,
     [ValidateSet("staging", "production")] [string]$Overlay = "production",  # #60
     [string]$BaseImage = "",  # empty: the newest base image in GHCR (#170)
+    [string]$GatewayImage = "",  # empty: the newest gateway image in GHCR (#181)
+    [string]$LlmGuardImage = "",  # empty: the newest llm-guard image in GHCR (#181)
     [string]$Python = "python",
     [switch]$SkipFetch,  # the bundle is already in services/models/bundle/
     [switch]$ImageReady,  # the image is already built and imported: skip build, push and import
@@ -38,6 +42,18 @@ function Invoke-Native([string]$What, [scriptblock]$Command) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)" }
 }
 
+# images.yml tags every service image with the commit it was built from. Take the newest commit on
+# this branch's first-parent line (= merges into main) that changed the image's files and whose
+# image is in GHCR; a commit whose images.yml run is still busy is skipped (#170, #181).
+function Find-NewestImage([string]$Repository, [string[]]$Paths) {
+    $commits = git log --first-parent -n 20 --format=%H HEAD -- @Paths
+    foreach ($commit in $commits) {
+        cmd /c "docker manifest inspect ${Repository}:$commit >nul 2>&1"  # cmd: no PowerShell stderr error
+        if ($LASTEXITCODE -eq 0) { return "${Repository}:$commit" }
+    }
+    throw "no image in GHCR for the last 20 commits that changed $($Paths -join ', ')"
+}
+
 if (-not $SkipFetch) {
     Invoke-Native "Download bundle $BundleVersion" { & $Python services/models/fetch_bundle.py --version $BundleVersion }
 }
@@ -47,18 +63,26 @@ if (-not $ImageReady) {  # the build needs the bundle folder; an imported image 
 }
 
 if (-not $ImageReady -and -not $BaseImage) {
-    # images.yml tags the base image with the commit it was built from. Take the newest commit on
-    # this branch's first-parent line (= merges into main) that changed the base image files and
-    # whose image is in GHCR; a commit whose images.yml run is still busy is skipped.
     # The base image also holds three pipeline modules for the index refresh (#66).
-    $commits = git log --first-parent -n 20 --format=%H HEAD -- services/models `
-        azureml/components/validate_alerts/src azureml/components/build_pairs/src `
-        azureml/components/build_index/src
-    foreach ($commit in $commits) {
-        cmd /c "docker manifest inspect ${Repo}:$commit >nul 2>&1"  # cmd: no PowerShell stderr error
-        if ($LASTEXITCODE -eq 0) { $BaseImage = "${Repo}:$commit"; break }
-    }
-    if (-not $BaseImage) { throw "no models base image in GHCR for the last 20 commits that changed services/models" }
+    $BaseImage = Find-NewestImage $Repo @("services/models", "azureml/components/validate_alerts/src",
+        "azureml/components/build_pairs/src", "azureml/components/build_index/src")
+}
+
+# gateway and llm-guard (#181): before, the cluster kept the images imported by hand on 2026-12-05.
+# deploy.yml passes staging's choice to the production job, so production runs what staging tested.
+if (-not $GatewayImage) {
+    $GatewayImage = Find-NewestImage "ghcr.io/dmytroyolkin/searchashouses-gateway" @("services/gateway")
+}
+if (-not $LlmGuardImage) {
+    $LlmGuardImage = Find-NewestImage "ghcr.io/dmytroyolkin/searchashouses-llm-guard" @("services/llm_guard")
+}
+Write-Output "== Gateway image: $GatewayImage"
+Write-Output "== llm-guard image: $LlmGuardImage"
+$GatewayRepo, $GatewayTag = $GatewayImage -split ':(?=[^:/]+$)'  # split at the tag's colon
+$LlmGuardRepo, $LlmGuardTag = $LlmGuardImage -split ':(?=[^:/]+$)'
+if (-not $GatewayTag -or -not $LlmGuardTag) { throw "gateway and llm-guard images need a tag" }
+if ($env:GITHUB_OUTPUT) {  # deploy.yml: the staging job's outputs for the production job
+    Add-Content -Encoding ascii $env:GITHUB_OUTPUT "gateway_image=$GatewayImage", "llm_guard_image=$LlmGuardImage"
 }
 
 if (-not $ImageReady) {
@@ -80,12 +104,12 @@ if ($LASTEXITCODE -ne 0 -or -not $ImageId) { throw "image $Image is not in the l
 $ImageId = "$ImageId".Trim()
 Write-Output "== Image ID: $ImageId"
 
-# The generated overlay changes only the models image of k8s/overlays/<overlay> and stamps its ID
-# on the models Deployment and the refresh-index CronJob (same image).
+# The generated overlay sets the three service images of k8s/overlays/<overlay> and stamps the
+# models image ID on the models Deployment and the refresh-index CronJob (same image).
 $OverlayDir = "k8s/.deploy/$Overlay"
 New-Item -ItemType Directory -Force $OverlayDir | Out-Null
 @"
-# Generated by k8s/deploy.ps1 (#58, #60, #175) for bundle $BundleVersion; git-ignored.
+# Generated by k8s/deploy.ps1 (#58, #60, #175, #181) for bundle $BundleVersion; git-ignored.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -94,6 +118,12 @@ images:
   - name: searchashouses-models
     newName: $Repo
     newTag: "bundle-$BundleVersion"
+  - name: searchashouses-gateway
+    newName: $GatewayRepo
+    newTag: "$GatewayTag"
+  - name: searchashouses-llm-guard
+    newName: $LlmGuardRepo
+    newTag: "$LlmGuardTag"
 patches:
   - patch: |-
       apiVersion: apps/v1
@@ -123,9 +153,10 @@ Invoke-Native "Wait for the models rollout" {
     kubectl --context $Context -n $Namespace rollout status deploy/models --timeout=15m
 }
 # A new namespace (first staging deploy) starts everything; the gateway restarts until postgres
-# answers, so wait for all of them before the smoke test.
+# answers, so wait for all of them before the smoke test. 20 minutes: a k3d node pulls a new
+# llm-guard image (1.7 GB compressed) from GHCR in about 9 minutes (#181).
 Invoke-Native "Wait for the other deployments" {
-    kubectl --context $Context -n $Namespace rollout status deploy/gateway deploy/llm-guard --timeout=10m
+    kubectl --context $Context -n $Namespace rollout status deploy/gateway deploy/llm-guard --timeout=20m
 }
 
 $forward = $null

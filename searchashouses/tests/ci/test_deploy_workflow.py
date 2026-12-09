@@ -76,3 +76,29 @@ def test_a_new_image_under_the_same_tag_changes_the_pod_templates():
     expected = {"searchashouses/models-image-id": image_id}
     assert patched == {("Deployment", "models"): expected, ("CronJob", "refresh-index"): expected}
     assert "docker image inspect" in SCRIPT  # the ID comes from the image that was imported
+
+
+def test_gateway_and_llm_guard_come_from_ghcr_like_the_models_base():
+    # #181: deploy.ps1 only changed the models image, so the cluster kept the gateway and
+    # llm-guard images imported by hand on 2026-12-05 (without G3, G6 and G8).
+    sha_gw, sha_llm = "1" * 40, "2" * 40
+    overlay = generated_overlay({
+        "BundleVersion": "7", "Overlay": "staging", "Repo": "ghcr.io/x/searchashouses-models",
+        "ImageId": "sha256:ab", "GatewayRepo": "ghcr.io/x/searchashouses-gateway",
+        "GatewayTag": sha_gw, "LlmGuardRepo": "ghcr.io/x/searchashouses-llm-guard",
+        "LlmGuardTag": sha_llm})
+    images = {image["name"]: image for image in overlay["images"]}
+    assert images["searchashouses-gateway"]["newName"] == "ghcr.io/x/searchashouses-gateway"
+    assert images["searchashouses-gateway"]["newTag"] == sha_gw
+    assert images["searchashouses-llm-guard"]["newTag"] == sha_llm
+    # newest main commit that changed the service and has an image in GHCR (as for #170)
+    assert '"services/gateway"' in SCRIPT and '"services/llm_guard"' in SCRIPT
+    # production deploys exactly the images staging tested: staging passes them on
+    staging, production = WORKFLOW["jobs"]["staging"], WORKFLOW["jobs"]["production"]
+    assert set(staging["outputs"]) == {"gateway_image", "llm_guard_image"}
+    run = " ".join(step.get("run", "") for step in production["steps"])
+    assert "-GatewayImage $env:GATEWAY_IMAGE" in run
+    assert "-LlmGuardImage $env:LLM_GUARD_IMAGE" in run
+    env = production["env"]
+    assert env["GATEWAY_IMAGE"] == "${{ needs.staging.outputs.gateway_image }}"
+    assert env["LLM_GUARD_IMAGE"] == "${{ needs.staging.outputs.llm_guard_image }}"
