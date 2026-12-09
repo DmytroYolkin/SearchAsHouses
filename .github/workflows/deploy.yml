@@ -47,6 +47,9 @@ jobs:
     runs-on: [self-hosted, k8s]
     environment: azure-ml
     timeout-minutes: 60
+    outputs: # the gateway and llm-guard images deploy.ps1 chose; production uses the same (#181)
+      gateway_image: ${{ steps.deploy.outputs.gateway_image }}
+      llm_guard_image: ${{ steps.deploy.outputs.llm_guard_image }}
     defaults:
       run:
         shell: powershell
@@ -85,6 +88,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Deploy to staging and smoke test
+        id: deploy
         run: |
           $base = if ($env:BASE_TAG) { "ghcr.io/dmytroyolkin/searchashouses-models:$env:BASE_TAG" } else { "" }
           ./k8s/deploy.ps1 -Overlay staging -BundleVersion $env:BUNDLE_VERSION -BaseImage $base -Push
@@ -101,6 +105,9 @@ jobs:
     runs-on: [self-hosted, k8s]
     environment: production # required reviewer: the job waits until I approve it (#60)
     timeout-minutes: 30
+    env: # the gateway and llm-guard images staging tested (#181)
+      GATEWAY_IMAGE: ${{ needs.staging.outputs.gateway_image }}
+      LLM_GUARD_IMAGE: ${{ needs.staging.outputs.llm_guard_image }}
     defaults:
       run:
         shell: powershell
@@ -110,7 +117,9 @@ jobs:
 
       - name: Deploy to production and smoke test
         # The staging job already built and imported the image into k3d: only apply + smoke test.
-        run: ./k8s/deploy.ps1 -Overlay production -BundleVersion $env:BUNDLE_VERSION -ImageReady -SkipFetch -NoTag
+        run: |
+          ./k8s/deploy.ps1 -Overlay production -BundleVersion $env:BUNDLE_VERSION -ImageReady -SkipFetch -NoTag `
+            -GatewayImage $env:GATEWAY_IMAGE -LlmGuardImage $env:LLM_GUARD_IMAGE
 
       - name: Run summary
         if: always()

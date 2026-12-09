@@ -117,6 +117,7 @@ EUR 71.06 left of the EUR 82 budget: EUR 10.94 spent (budget searchashouses-90, 
 ## Open bugs and risks
 - Public repo: secret scanning and push protection are off (Settings > Code security)
 - Python 3.11.0 on the laptop: setup-python (run 48179211762, #176) removed a per-user uninstall entry (HKCU {7f8381ad-...}); Python itself still runs (`py -3.11`). If Python 3.11 is missing under Apps and features, repair it with the 3.11.0 installer
+- LLM notes fail G6 on the Dutch sample with bundle 7: gpt-4.1-mini writes 'matches alert ...' instead of 'possible match', so the officer gets the template note (G7); 0 of 7 tries (#183)
 - The cluster (staging and production) runs the gateway and llm-guard images of 2026-12-05, without G3, G6 and G8: deploy.ps1 only changes the models image (#181)
 - Self-hosted runner on a public repo: kept offline except while deploying; fork PR workflows need approval; CI test blocks PR triggers on self-hosted jobs (#57)
 - Hazard target not met: on the 295 test alerts the model (top 4 layers) has macro-F1 0.553 vs TF-IDF + LR 0.510 (+4.3, bootstrap 95% CI -1.1 to +9.6; all 12 layers: +3.6); on labels with >= 10 test positives and on micro-F1 it is 1 point under TF-IDF. Research in #113 (evaluation folds, hybrid model, target definition); #71 waits for it
