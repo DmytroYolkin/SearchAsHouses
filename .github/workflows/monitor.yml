@@ -1,0 +1,75 @@
+# Weekly monitor (issue #79): drift and guardrail rate of the production service, from the
+# screenings and guardrail events in Postgres on the local cluster (searchashouses/k8s/monitor.py).
+# Over a threshold -> an issue labelled area:monitoring (or a comment on the one still open).
+# Runs on the self-hosted runner on the laptop (#57): only it can reach the cluster. Safety
+# (public repo): schedule and workflow_dispatch only, never pull_request; the runner is online
+# only while needed, so a scheduled run waits for it (GitHub drops it after 24 h). The SQL runs
+# inside the postgres pod (no password); the report holds counts only, no listing IDs or text.
+# Forced test: gh workflow run monitor.yml -f max_guardrail_rate=0 -f min_screenings=1
+name: Weekly monitor
+
+on:
+  schedule:
+    - cron: "0 7 * * 1" # Mondays 07:00 UTC
+  workflow_dispatch:
+    inputs:
+      max_shift:
+        description: "Drift alarm: change of the share without a close alert (0.20 = 20 points)"
+        default: "0.20"
+      max_guardrail_rate:
+        description: "Guardrail alarm: share of note screenings with G2-G7 events"
+        default: "0.20"
+      min_screenings:
+        description: "Fewer screenings in a window = not enough data, no alarm"
+        default: "20"
+
+permissions:
+  contents: read
+  issues: write # gh issue create / comment with the workflow token
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: [self-hosted, k8s]
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+        working-directory: searchashouses
+    env:
+      # Inputs go through env, never straight into the script text (no script injection);
+      # monitor.py reads them as numbers. A scheduled run has no inputs: the defaults apply.
+      MAX_SHIFT: ${{ inputs.max_shift || '0.20' }}
+      MAX_GUARDRAIL_RATE: ${{ inputs.max_guardrail_rate || '0.20' }}
+      MIN_SCREENINGS: ${{ inputs.min_screenings || '20' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Weekly numbers from postgres (production namespace)
+        id: check
+        # Standard library only: the laptop's Python 3.11, no setup-python (#176).
+        run: |
+          py -3.11 k8s/monitor.py --max-shift $env:MAX_SHIFT --max-guardrail-rate $env:MAX_GUARDRAIL_RATE --min-screenings $env:MIN_SCREENINGS --report "$env:RUNNER_TEMP\monitor.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content "$env:RUNNER_TEMP\monitor.md" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Open an issue, or comment on the open one
+        if: steps.check.outputs.alarm == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ steps.check.outputs.title }}
+          # Exact title start, compared in jq: GitHub's search matches single words, and found
+          # #79 itself ("Add monitor.yml: weekly ...") in a dry run.
+          TITLE_PREFIX: "[monitoring] Weekly monitor:"
+        run: |
+          $open = gh issue list --repo $env:GITHUB_REPOSITORY --label area:monitoring --state open --json number,title --jq 'map(select(.title | startswith(env.TITLE_PREFIX))) | .[0].number // empty'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($open) {
+            gh issue comment $open --repo $env:GITHUB_REPOSITORY --body-file "$env:RUNNER_TEMP\monitor.md"
+          } else {
+            gh issue create --repo $env:GITHUB_REPOSITORY --title $env:TITLE --body-file "$env:RUNNER_TEMP\monitor.md" --label area:monitoring --label type:bug --label priority:should --label urgency:medium --label status:ready
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

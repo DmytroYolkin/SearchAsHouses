@@ -4,6 +4,7 @@
     POST /feedback    the officer's decision on a screening (#56)
     GET  /health      the gateway and the two services it needs
     GET  /model-info  bundle version, git commit, data versions, threshold, metrics
+    GET  /officer     review page for the compliance officer (#81; gateway/officer/)
 
 /screen:
 1. listing text = title + brand + description; origin phrases are removed (as in training).
@@ -18,6 +19,11 @@
 6. G8 (#63): every guardrail trigger in llm-guard's report becomes a guardrail_events row and a
    log line, with the listing ID only (gateway/g8_events.py). /model-info shows the counts.
 
+/officer (#81): a static page (index.html + app.js) that calls /screen and /feedback from the
+officer's browser. The database keeps no listing text (#55), so the page screens the listing
+itself and shows listing, alerts and note side by side. Untrusted text is shown with textContent
+only, and the Content-Security-Policy allows scripts from the gateway itself, not inline ones.
+
 Env: MODELS_URL (default http://models:8001), LLM_GUARD_URL (default http://llm-guard:8002),
 POSTGRES_* or DATABASE_URL for the database (optional).
 Run: uvicorn gateway.main:app --port 8000
@@ -27,10 +33,12 @@ import asyncio
 import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from gateway.db import Store, store_from_env
@@ -41,6 +49,11 @@ CANDIDATES_K = 10  # alerts asked from the models service
 SHOWN = 5  # alerts returned to BelBazaar
 NOTE_TIMEOUT = 10.0  # seconds for llm-guard; slower -> no note
 MODELS_TIMEOUT = 10.0
+OFFICER_DIR = Path(__file__).parent / "officer"  # the review page (#81)
+PAGE_HEADERS = {  # scripts only from the gateway itself; no framing by other sites
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                               "frame-ancestors 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff"}
 
 
 class ListingIn(BaseModel):
@@ -191,6 +204,16 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
             "decision": body.decision, "matched_alert_id": body.matched_alert_id,
             "risk_types": body.risk_types, "comment": body.comment})
         return {"decision_id": decision_id, "screening_id": body.screening_id}
+
+    @app.get("/officer", response_class=HTMLResponse, include_in_schema=False)
+    async def officer_page():
+        page = (OFFICER_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(page, headers=PAGE_HEADERS)
+
+    @app.get("/officer/app.js", include_in_schema=False)
+    async def officer_script():
+        script = (OFFICER_DIR / "app.js").read_text(encoding="utf-8")
+        return Response(script, media_type="text/javascript", headers=PAGE_HEADERS)
 
     @app.get("/health")
     async def health():
