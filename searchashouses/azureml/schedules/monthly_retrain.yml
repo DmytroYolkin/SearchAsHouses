@@ -1,0 +1,25 @@
+$schema: https://azuremlschemas.azureedge.net/latest/schedule.schema.json
+# Monthly retrain (#78): Azure ML starts the training pipeline on the 1st of every month, 03:00 UTC,
+# without GitHub. Create or update it with create_schedule.sh (it fills in the newest alerts
+# version and the git commit; this file keeps the safe defaults of train_pipeline.yml).
+# Cost: every run is a full pipeline run (~$0.50 with new alerts; unchanged steps are reused).
+# Disable it after the hand-in: az ml schedule disable -n monthly-retrain
+name: monthly-retrain
+display_name: Monthly retrain
+description: Runs train_pipeline.yml once a month on the newest safetygate_alerts version.
+
+trigger:
+  type: recurrence
+  frequency: month
+  interval: 1
+  schedule:
+    month_days: [1]
+    hours: [3]
+    minutes: [0]
+  time_zone: UTC
+
+create_job:
+  job: ../pipelines/train_pipeline.yml
+  experiment_name: monthly-retrain
+  inputs:  # replaced by create_schedule.sh; "unknown" makes register_bundle refuse the bundle
+    git_commit: unknown
