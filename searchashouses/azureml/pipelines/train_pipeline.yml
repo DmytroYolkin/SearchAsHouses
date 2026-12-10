@@ -9,7 +9,8 @@ $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 #   az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit=$(git rev-parse HEAD)
 # A new data version: change both the asset path and its version string, e.g.
 #   --set inputs.alerts.path=azureml:safetygate_alerts:2 inputs.alerts_version=2
-# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h). Full run about 2.5 h with translation (~$0.50);
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h). Full run about 3 h with translation and the
+# re-ranker (~$0.60);
 # less with reuse (an unchanged translate step with the same alerts is not run again).
 type: pipeline
 display_name: SearchAsHouses training pipeline
@@ -95,7 +96,7 @@ jobs:
       matcher: ${{parent.jobs.matcher.outputs.model}}
       index: ${{parent.jobs.index.outputs.index}}
     limits:
-      timeout: 10800  # 3 h (about 1 h measured)
+      timeout: 10800  # 3 h (27 min measured in #69)
 
   evaluate:
     type: command
