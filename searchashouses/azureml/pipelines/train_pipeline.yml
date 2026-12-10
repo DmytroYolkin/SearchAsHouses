@@ -30,6 +30,9 @@ inputs:
     type: uri_folder
     path: azureml:abo_listings:1
   listings_version: "1"  # must match the version in listings.path
+  handwritten:  # #35: hand-written NL/FR test listings, scored by evaluate (not trained on)
+    type: uri_folder
+    path: azureml:handwritten_test:1
   git_commit: "unknown"  # must be replaced: register_bundle refuses a bundle without a commit
   matcher_max_pairs: 0  # 0 = all training pairs; a small number for a quick test run
   translate_share: 0.3  # share of the alerts translated into NL and FR (#37)
@@ -108,6 +111,7 @@ jobs:
       test: ${{parent.jobs.pairs.outputs.test}}
       documents: ${{parent.jobs.pairs.outputs.documents}}
       alerts: ${{parent.jobs.validate.outputs.validated}}
+      handwritten: ${{parent.inputs.handwritten}}
     limits:
       timeout: 3600
 

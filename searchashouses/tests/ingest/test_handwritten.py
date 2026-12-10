@@ -1,4 +1,4 @@
-"""Schema test for the hand-written test listings (#34): data/samples/handwritten/<lang>.jsonl.
+"""Schema test for the hand-written test listings (#34, #35): data/samples/handwritten/<lang>.jsonl.
 
 Each line is one BelBazaar listing in the /screen format (listing_id, language, brand, title,
 description) plus alert_id: the Safety Gate alert it was written from (the right answer).
@@ -15,7 +15,10 @@ PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
 FOLDER = PROJECT / "data" / "samples" / "handwritten"
 FIELDS = {"listing_id", "language", "brand", "title", "description", "alert_id"}
 REFERENCE = re.compile(r"[A-Z]{1,4}\d{0,2}/\d{4,6}/\d{2}")  # the Safety Gate ID formats (G5, #44)
-LANGUAGES = ["nl"]
+LANGUAGES = ["nl", "fr"]
+# Origin phrases: the gateway removes them, evaluate (#35) does not, so the listings hold none.
+ORIGIN = re.compile(r"\b(made in|gemaakt in|geproduceerd in|herkomst|"
+                    r"fabriqué en|fabriqué au|fabriqué aux|origine)\b", re.IGNORECASE)
 PER_LANGUAGE = 25
 
 
@@ -35,6 +38,12 @@ def test_every_listing_has_the_fields_and_an_alert(language):
         assert REFERENCE.fullmatch(row["alert_id"]), row["alert_id"]
         assert row["brand"] is None or 0 < len(row["brand"]) <= 100
         assert 0 < len(row["title"]) <= 300 and 0 < len(row["description"]) <= 5000
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_no_origin_phrases(language):
+    for row in read(language):
+        assert not ORIGIN.search(row["title"] + " " + row["description"]), row["listing_id"]
 
 
 def test_every_alert_is_used_once():

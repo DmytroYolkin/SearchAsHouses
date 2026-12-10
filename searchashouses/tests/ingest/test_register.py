@@ -90,9 +90,33 @@ def test_every_description_can_be_filled_from_its_tags():
         "safetygate": {"pull_date": "d", "alerts": "1", "weekly_reports": "1"},
         "abo_listings": {"pull_date": "d", "listings": "1", "products": "1"},
         "abo_photos": {"pull_date": "d", "products": "1", "image_files": "1"},
+        "handwritten_test": {"pull_date": "d", "listings": "2", "languages": "fr,nl"},
     }
     for name, example in examples.items():  # public sources; officer_feedback is our own (#67)
         assert "CC" in register.SOURCES[name].about.format(**example)  # licence in the credit
+
+
+def test_handwritten_snapshot_has_lf_files_and_a_content_hash(tmp_path):
+    """#35: the git samples are copied into <date>-<hash>/ with LF endings; same text, same hash."""
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    nl = '{"listing_id": "HW-NL-01", "language": "nl", "alert_id": "SR/00001/26"}'
+    fr = '{"listing_id": "HW-FR-01", "language": "fr", "alert_id": "SR/00002/26"}'
+    (samples / "nl.jsonl").write_bytes((nl + "\r\n").encode())  # a Windows checkout
+    (samples / "fr.jsonl").write_bytes((fr + "\n").encode())
+    (samples / "README.md").write_text("readme", encoding="utf-8")
+    (samples / "notes.txt").write_text("not copied", encoding="utf-8")
+
+    pull = register.snapshot_samples(samples, tmp_path / "raw", "2026-12-10")
+    assert pull.name.startswith("2026-12-10-") and len(pull.name) == len("2026-12-10-") + 8
+    assert sorted(p.name for p in pull.iterdir()) == ["README.md", "fr.jsonl", "nl.jsonl"]
+    assert b"\r" not in (pull / "nl.jsonl").read_bytes()
+
+    tags = register.summarize_handwritten(pull)
+    assert tags["listings"] == "2" and tags["alerts"] == "2" and tags["languages"] == "fr,nl"
+    assert tags["listings_nl"] == "1" and tags["pull_date"] == pull.name
+    again = register.snapshot_samples(samples, tmp_path / "raw2", "2026-12-11")
+    assert register.summarize_handwritten(again)["content_sha"] == tags["content_sha"]
 
 
 class Version:

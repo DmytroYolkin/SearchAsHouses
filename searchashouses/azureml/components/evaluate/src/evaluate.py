@@ -7,6 +7,9 @@ Matching (the test pairs of build_pairs: alert views + normal ABO listings):
     origin country of the alert (#72, fairness check; table in country.json).
 Risk types (the test alerts of the documents): hazard classifier vs TF-IDF + LR -> macro-F1,
     the gap and its bootstrap 95% interval.
+Hand-written listings (#35, optional input): matcher and BM25 recall@10 (overall and per
+    language) on the BelBazaar-style test listings of data/samples/handwritten, and the share
+    that the verdict threshold flags. Not used for the deploy flag.
 Deploy flag (#59): true without a production bundle. Otherwise the production matcher is scored
     on the same test queries and alerts, and the flag is true only with a higher matcher recall@10
     and no lower precision (metrics.deploy_flag).
@@ -143,6 +146,46 @@ def matcher_results(matcher_dir: Path, index_dir: Path, queries: list[str], k: i
     scores, rows = index.search(vectors, k)
     return [[(references[r]["alert_id"], float(s)) for r, s in zip(row, score) if r >= 0]
             for row, score in zip(rows, scores)]
+
+
+def handwritten_queries(folder: Path) -> list[dict]:
+    """The hand-written listings (#34, #35) with the text the gateway sends to the matcher.
+
+    gateway: title. brand. description, origin phrases removed; the listings hold none
+    (checked by tests/ingest/test_handwritten.py), so the plain join is the same text.
+    """
+    listings = []
+    for path in sorted(folder.rglob("*.jsonl")):
+        for row in read_jsonl(path):
+            parts = (row["title"], row.get("brand") or "", row.get("description") or "")
+            listings.append({"query": ". ".join(p for p in parts if p),
+                             "alert_id": row["alert_id"], "lang": row["language"]})
+    return listings
+
+
+def handwritten_metrics(listings: list[dict], matcher: list[list[tuple]],
+                        bm25: list[list[tuple]], threshold: float | None) -> dict:
+    """recall@1/@10 (+ per language) of the matcher, BM25 recall@10, and the verdict share.
+
+    flag_rate: share of the listings whose best alert reaches the verdict threshold
+    (possible_match); caught_at_threshold: share whose right alert is in the top 10 with a
+    score at or above the threshold.
+    """
+    rows = [{"alert_id": x["alert_id"], "group": x["lang"], "results": found}
+            for x, found in zip(listings, matcher)]
+    out = {"handwritten_listings": len(rows),
+           "handwritten_recall_at_10": m.recall_at_k(rows),
+           "handwritten_recall_at_1": m.recall_at_k(rows, k=1),
+           "handwritten_bm25_recall_at_10": m.recall_at_k(
+               [{**r, "results": found} for r, found in zip(rows, bm25)])}
+    for lang, value in m.recall_by_group(rows).items():
+        out[f"handwritten_recall_at_10_lang_{lang}"] = value
+    if threshold is not None and rows:
+        out["handwritten_flag_rate"] = sum(m.is_flagged(r, threshold) for r in rows) / len(rows)
+        caught = [m.right_score(r) for r in rows]
+        out["handwritten_caught_at_threshold"] = sum(
+            s is not None and s >= threshold for s in caught) / len(rows)
+    return out
 
 
 def bundle_root(folder: Path) -> Path:
@@ -287,6 +330,7 @@ def main() -> None:
     parser.add_argument("--alerts", required=True, help="validate_alerts output (alerts.jsonl)")
     parser.add_argument("--production", default=None, help="production bundle folder (#59)")
     parser.add_argument("--feedback", default=None, help="officer_feedback folder (#67)")
+    parser.add_argument("--handwritten", default=None, help="handwritten_test folder (#35)")
     parser.add_argument("--report", required=True, help="output folder")
     args = parser.parse_args()
 
@@ -305,6 +349,12 @@ def main() -> None:
     codes = [[(a, 1.0) for a in found] for found in bl.code_match(queries, alerts)]
     report.update(retrieval_metrics(to_rows(test_pairs, codes), "code"))
     report.update(hazard_metrics(documents, Path(args.hazard)))
+    if args.handwritten:  # #35: BelBazaar-style listings written from test alerts
+        listings = handwritten_queries(Path(args.handwritten))
+        texts = [x["query"] for x in listings]
+        report.update(handwritten_metrics(
+            listings, matcher_results(Path(args.matcher), Path(args.index), texts),
+            bl.bm25_rank(texts, documents), report["matcher_verdict_threshold"]))
 
     production_rows = None
     if args.production:  # train.yml passes the bundle tagged stage=production (#59)
