@@ -2,6 +2,7 @@
 httpx MockTransport, so the tests need neither Docker nor models."""
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -196,3 +197,51 @@ def test_candidates_show_the_alert_details_but_the_danger_text_only_goes_to_the_
     assert "danger" not in first  # long text: in the review note, not in every candidate
     assert services.sent["/review"]["candidates"][0]["danger"] == "Small parts can come off."
     assert body["candidates"][1]["product"] is None  # an old bundle without details still works
+
+
+# Officer review page (#81)
+
+def test_the_officer_page_is_served_with_a_strict_content_security_policy():
+    with client_for(FakeServices()) as client:
+        page = client.get("/officer")
+        script = client.get("/officer/app.js")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert script.status_code == 200 and "javascript" in script.headers["content-type"]
+    policy = page.headers["content-security-policy"]
+    assert "default-src 'self'" in policy and "script-src" not in policy  # no inline scripts
+    assert '<script src="/officer/app.js"' in page.text
+    assert page.text.count("<script") == 1  # the only script is the separate file
+
+
+def test_the_page_buttons_are_the_decisions_feedback_accepts():
+    from typing import get_args
+
+    from gateway.main import FeedbackIn
+
+    with client_for(FakeServices()) as client:
+        page = client.get("/officer").text
+    buttons = set(re.findall(r'data-decision="([a-z_]+)"', page))
+    assert buttons == set(get_args(FeedbackIn.model_fields["decision"].annotation))
+
+
+def test_the_page_script_never_inserts_untrusted_text_as_html():
+    with client_for(FakeServices()) as client:
+        script = client.get("/officer/app.js").text
+    for risky in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert risky not in script
+    assert 'fetch("/screen"' in script and 'fetch("/feedback"' in script
+
+
+def test_what_the_page_sends_is_accepted_by_screen_and_feedback(tmp_path):
+    """The same bodies as app.js builds: screen with include_note, then a confirmed match."""
+    store = Store(f"sqlite:///{tmp_path / 'officer.db'}")
+    with client_for(FakeServices(), store) as client:
+        result = client.post("/screen", json={
+            "listing_id": LISTING["listing_id"], "title": LISTING["title"],
+            "description": LISTING["description"], "include_note": True}).json()
+        decision = client.post("/feedback", json={
+            "screening_id": result["screening_id"], "decision": "confirmed_match",
+            "matched_alert_id": result["candidates"][0]["alert_id"],
+            "comment": "Same xylophone as the alert photo."})
+    assert result["note"]["cited_alerts"] == ["SR/03331/26"]
+    assert decision.status_code == 201 and store.count(officer_decisions) == 1

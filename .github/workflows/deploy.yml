@@ -47,6 +47,9 @@ jobs:
     runs-on: [self-hosted, k8s]
     environment: azure-ml
     timeout-minutes: 60
+    outputs: # the gateway and llm-guard images deploy.ps1 chose; production uses the same (#181)
+      gateway_image: ${{ steps.deploy.outputs.gateway_image }}
+      llm_guard_image: ${{ steps.deploy.outputs.llm_guard_image }}
     defaults:
       run:
         shell: powershell
@@ -56,9 +59,14 @@ jobs:
         with:
           fetch-depth: 0 # deploy.ps1 reads the history to find the newest base image (#170)
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
+      - name: Python venv from the laptop's Python 3.11 (#176)
+        # No actions/setup-python on the laptop runner: it installs Python for the whole machine
+        # and removed the laptop's Python registry entries (run 48179211762). A venv in the job's
+        # temp folder changes nothing outside the runner.
+        run: |
+          py -3.11 -m venv "$env:RUNNER_TEMP\venv"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Encoding ascii $env:GITHUB_PATH "$env:RUNNER_TEMP\venv\Scripts"
 
       - name: Install the Azure ML SDK (for fetch_bundle.py)
         run: python -m pip install --quiet -r azureml/setup/requirements.txt
@@ -69,20 +77,21 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Log in to GHCR
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-        run: $env:TOKEN | docker login ghcr.io -u $env:ACTOR --password-stdin
+      - name: Log in to GHCR (logs out again at the end of the job)
+        # Not `$env:TOKEN | docker login --password-stdin`: Windows PowerShell 5.1 can put a byte
+        # order mark in front of piped text, and GHCR then denies the login (#179). The action
+        # passes the token without a shell.
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Deploy to staging and smoke test
+        id: deploy
         run: |
           $base = if ($env:BASE_TAG) { "ghcr.io/dmytroyolkin/searchashouses-models:$env:BASE_TAG" } else { "" }
           ./k8s/deploy.ps1 -Overlay staging -BundleVersion $env:BUNDLE_VERSION -BaseImage $base -Push
-
-      - name: Log out of GHCR
-        if: always()
-        run: docker logout ghcr.io
 
       - name: Run summary
         if: always()
@@ -96,6 +105,9 @@ jobs:
     runs-on: [self-hosted, k8s]
     environment: production # required reviewer: the job waits until I approve it (#60)
     timeout-minutes: 30
+    env: # the gateway and llm-guard images staging tested (#181)
+      GATEWAY_IMAGE: ${{ needs.staging.outputs.gateway_image }}
+      LLM_GUARD_IMAGE: ${{ needs.staging.outputs.llm_guard_image }}
     defaults:
       run:
         shell: powershell
@@ -105,7 +117,9 @@ jobs:
 
       - name: Deploy to production and smoke test
         # The staging job already built and imported the image into k3d: only apply + smoke test.
-        run: ./k8s/deploy.ps1 -Overlay production -BundleVersion $env:BUNDLE_VERSION -ImageReady -SkipFetch -NoTag
+        run: |
+          ./k8s/deploy.ps1 -Overlay production -BundleVersion $env:BUNDLE_VERSION -ImageReady -SkipFetch -NoTag `
+            -GatewayImage $env:GATEWAY_IMAGE -LlmGuardImage $env:LLM_GUARD_IMAGE
 
       - name: Run summary
         if: always()

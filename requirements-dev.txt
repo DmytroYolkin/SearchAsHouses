@@ -11,3 +11,5 @@ fastapi==0.165.0
 httpx==0.29.0
 # Needed by the gateway database tests (#55): SQLAlchemy with a temporary SQLite file.
 sqlalchemy==2.1.9
+# Needed by the embed_images test (#76): tiny test photos; the same version as in embed-cpu.
+pillow==13.0.0
