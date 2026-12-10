@@ -95,3 +95,23 @@ Tests: `pytest searchashouses/tests/guardrails/test_g5_citation.py`.
 - **Measured (#45):** ready in ~10 s. A normal listing gets the LLM note in ~2.1 s (the phone number removed first). An injection gets the template in 0.36 s (rule + classifier 1.00, no LLM call).
 
 Tests: `pytest searchashouses/tests/services/test_llm_guard_service.py` (fake LLM, rules only).
+
+## Note wording check (#183)
+gpt-4.1-mini sometimes wrote "the listing **matches** alert ..." instead of "possible match", so G6 rejected the note and the officer got the template. The prompt and the schema's description of `summary` now ask for a summary that starts with "Possible match:" (`g4_llm.py`); G6 itself is unchanged.
+
+Two scripts measure it with the real LLM (not in the image, not in CI):
+- `note_cases.py`: builds `data/samples/note_cases.jsonl` from running models services: each sample listing x each service's top 3 alerts (staging and production indexes give different top 3s), with `possible_match` = top score >= the bundle's verdict threshold.
+- `note_check.py`: sends every case `--runs` times through G4 -> G5 -> G6 and prints the pass rate for all cases and for the possible matches (the gateway asks no note for a no_match). HTTP 429 (10k tokens per minute) waits and tries again. About $0.0004 per note.
+```bash
+# from searchashouses/, with both models services port-forwarded to 18001 / 18002
+python services/llm_guard/note_cases.py data/samples/note_cases.jsonl staging=http://127.0.0.1:18001 production=http://127.0.0.1:18002
+cd services/llm_guard && python note_check.py ../../data/samples/note_cases.jsonl --runs 3 --show-failures
+```
+
+| Prompt (14 cases x 3 runs) | Possible matches | All cases | Extra LLM calls |
+|---|---|---|---|
+| "use the words 'possible match'" (before) | 30/36 (83%) | 31/42 | 0 |
+| "Start the summary with 'Possible match:'" + schema hint (kept) | 36/36, twice | 41/42, 39/42 | 0 |
+| before + one retry after a G6 failure, with the reason | 36/36 | 42/42 | 8 of 42 notes |
+
+Tests: `pytest searchashouses/tests/services/test_note_check.py` (fake LLM, no network).
