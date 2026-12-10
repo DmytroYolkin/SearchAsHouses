@@ -41,6 +41,13 @@ inputs:
       newest officer_feedback data asset (#67, decisions.jsonl): how the deployed bundles did
       on real screenings (feedback_* metrics). Not used for the deploy flag
 
+  handwritten:
+    type: uri_folder
+    optional: true
+    description: >-
+      handwritten_test data asset (#35, nl.jsonl + fr.jsonl): matcher and BM25 recall@10 and the
+      verdict share on hand-written listings. Not used for the deploy flag
+
 outputs:
   report:
     type: uri_folder
@@ -60,4 +67,5 @@ command: >-
   --alerts ${{inputs.alerts}}
   $[[--production ${{inputs.production}}]]
   $[[--feedback ${{inputs.feedback}}]]
+  $[[--handwritten ${{inputs.handwritten}}]]
   --report ${{outputs.report}}

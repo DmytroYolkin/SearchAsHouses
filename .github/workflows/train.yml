@@ -153,6 +153,12 @@ jobs:
               print(f"Officer feedback version {os.environ['FEEDBACK']}: {report['feedback_decisions']} "
                     f"decisions, officer precision {show('feedback_officer_precision')}, missed matches "
                     f"{report['feedback_missed_matches']}\n")
+          if "handwritten_recall_at_10" in report:  # #35: hand-written NL/FR listings
+              print(f"Hand-written listings ({report['handwritten_listings']}): matcher recall@10 "
+                    f"{show('handwritten_recall_at_10')} (NL {show('handwritten_recall_at_10_lang_nl')}, "
+                    f"FR {show('handwritten_recall_at_10_lang_fr')}), BM25 "
+                    f"{show('handwritten_bm25_recall_at_10')}, possible_match at the verdict "
+                    f"threshold {show('handwritten_flag_rate')}\n")
           with open(os.environ["GITHUB_ENV"], "a") as env:  # for the deploy step
               env.write(f"BUNDLE={sys.argv[1]}\nDEPLOY_FLAG={report['deploy_flag']}\n")
           print("| Method | recall@10 | EN | NL | FR | language gap (points) | precision | false flags / 1,000 |")

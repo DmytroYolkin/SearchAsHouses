@@ -6,6 +6,8 @@ Run from searchashouses/:
   python ingest/register.py abo_photos       ABO photo subset    -> abo_photos
   python ingest/register.py officer_feedback officer decisions (export_feedback.py, #67)
                                              -> officer_feedback
+  python ingest/register.py handwritten_test hand-written test listings of data/samples/
+                                             handwritten/ (#34, #35) -> handwritten_test
   add --pull-date 2026-11-27 to pick a pull folder instead of the newest one
   python ingest/register.py --fetch-base ../base.jsonl
                                              download alerts.jsonl of the newest safetygate_alerts
@@ -16,15 +18,20 @@ Every new pull becomes the next version of its data asset (1, 2, ...). A pull th
 already registered is not registered a second time, and a weekly Safety Gate pull without new
 alerts (pull.json: new_alerts 0, #65) is not registered at all. An officer_feedback export
 whose last decision is already in the newest version is not registered either (#67).
+The hand-written listings live in git; register.py first copies them into
+data/raw/handwritten/<date>-<content hash>/ and skips them when the newest version has the same
+content (#35).
 """
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from azure.ai.ml import MLClient
@@ -38,6 +45,7 @@ sys.path.insert(0, str(PROJECT_DIR / "azureml" / "setup"))
 from azure_config import get_ml_client  # noqa: E402  (same .env settings as the setup scripts)
 
 RAW_DIR = PROJECT_DIR / "data" / "raw"
+HANDWRITTEN_DIR = PROJECT_DIR / "data" / "samples" / "handwritten"  # #34, #35
 BLOCK_BYTES = 4 * 1024 * 1024
 SAFETYGATE_SOURCE = (
     "Safety Gate weekly report XML (data.europa.eu dataset rapex-rapid-alert-system-non-food)"
@@ -123,6 +131,44 @@ def summarize_photos(pull_dir: Path) -> dict[str, str]:
     }
 
 
+def content_hash(texts: list[str]) -> str:
+    """Short SHA-256 of the listing files' text: the same listings give the same hash."""
+    return hashlib.sha256("".join(texts).encode("utf-8")).hexdigest()[:16]
+
+
+def snapshot_samples(samples: Path, target_root: Path, day: str) -> Path:
+    """Copy the git sample files (*.jsonl + README.md) into <target_root>/<day>-<hash>/.
+
+    Line endings become LF (a Windows checkout has CRLF), so the hash and the uploaded files are
+    the same on every machine. The hash in the folder name means that changed listings never
+    overwrite the folder of an earlier version.
+    """
+    files = [*sorted(samples.glob("*.jsonl")), samples / "README.md"]
+    texts = {p.name: p.read_text(encoding="utf-8").replace("\r\n", "\n") for p in files}
+    digest = content_hash([texts[n] for n in sorted(texts) if n.endswith(".jsonl")])
+    pull_dir = target_root / f"{day}-{digest[:8]}"
+    pull_dir.mkdir(parents=True, exist_ok=True)
+    for name, text in texts.items():
+        (pull_dir / name).write_bytes(text.encode("utf-8"))
+    return pull_dir
+
+
+def summarize_handwritten(pull_dir: Path) -> dict[str, str]:
+    """Tags for a snapshot of the hand-written listings: counts per language + content hash."""
+    files = sorted(pull_dir.glob("*.jsonl"))
+    texts = [f.read_text(encoding="utf-8") for f in files]
+    rows = {f.stem: [json.loads(line) for line in t.splitlines() if line.strip()]
+            for f, t in zip(files, texts)}
+    tags = {"pull_date": pull_dir.name,
+            "listings": str(sum(len(r) for r in rows.values())),
+            "alerts": str(len({x["alert_id"] for r in rows.values() for x in r})),
+            "languages": ",".join(rows),
+            "content_sha": content_hash(texts),
+            "source": "data/samples/handwritten (written test listings, #34, #35)"}
+    tags.update({f"listings_{lang}": str(len(r)) for lang, r in rows.items()})
+    return tags
+
+
 @dataclass(frozen=True)
 class Source:
     asset: str  # data asset name
@@ -132,6 +178,7 @@ class Source:
     summarize: Callable[[Path], dict[str, str]]
     about: str  # description; {tag} placeholders are filled from the tags
     unchanged_tag: str | None = None  # skip a pull whose tag equals the newest version's (#67)
+    samples: Path | None = None  # files in git: snapshot them instead of reading data/raw (#35)
 
 
 SOURCES = {
@@ -165,6 +212,16 @@ SOURCES = {
         "need more info) on {screenings} screenings of bundles {bundle_versions}; IDs, scores "
         "and decisions only (no listing text, no officer comments).",
         unchanged_tag="last_decision_id",
+    ),
+    "handwritten_test": Source(
+        "handwritten_test", "listings", "handwritten", ("nl.jsonl", "fr.jsonl", "README.md"),
+        summarize_handwritten,
+        "Hand-written test listings, snapshot {pull_date} of data/samples/handwritten: "
+        "{listings} BelBazaar-style listings in {languages}, each written from one Safety Gate "
+        "test alert (alert_id = the right answer). Alert data: Safety Gate, CC0 1.0; brand "
+        "names belong to their rightholders.",
+        unchanged_tag="content_sha",
+        samples=HANDWRITTEN_DIR,
     ),
 }
 
@@ -254,7 +311,10 @@ def main() -> None:
         return
 
     pulls = RAW_DIR / source.folder
-    if args.pull_date:
+    if source.samples:  # files in git (#35): today's snapshot is the pull
+        today = datetime.now(UTC).date().isoformat()
+        pull_dir = snapshot_samples(source.samples, pulls, today)
+    elif args.pull_date:
         pull_dir = pulls / args.pull_date
     else:  # ISO folder names sort by date, so max() is the newest pull with the main file
         ready = [p for p in pulls.iterdir() if (p / source.patterns[0]).exists()]

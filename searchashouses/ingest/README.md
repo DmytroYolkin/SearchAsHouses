@@ -25,11 +25,15 @@ Uploads one local pull to its datastore and registers it as the next version of 
 | `safetygate` (default) | `safetygate_alerts` | `alerts` / `safetygate/<pull date>/` | `alerts.jsonl`, `list.xml`, `reports/*.xml`, `pull.json` |
 | `abo_listings` | `abo_listings` | `listings` / `abo/<pull date>/` | `listings.jsonl` |
 | `abo_photos` | `abo_photos` | `images` / `abo/<pull date>/` | `photo_subset.csv`, `images/**/*.jpg` |
+| `officer_feedback` | `officer_feedback` | `listings` / `officer_feedback/<UTC time>/` | `decisions.jsonl`, `export.json` |
+| `handwritten_test` (#35) | `handwritten_test` | `listings` / `handwritten/<date>-<hash>/` | `nl.jsonl`, `fr.jsonl`, `README.md` from `data/samples/handwritten/` |
 
 Needs `az login`, the filled `.env` and `pip install -r azureml/setup/requirements.txt`.
 
-Run: `python ingest/register.py [safetygate|abo_listings|abo_photos|officer_feedback] [--pull-date YYYY-MM-DD]` (default: the newest pull)
+Run: `python ingest/register.py [safetygate|abo_listings|abo_photos|officer_feedback|handwritten_test] [--pull-date YYYY-MM-DD]` (default: the newest pull)
 Check: `az ml data show -n <data asset> --version 1`. Test: `pytest tests/ingest/test_register.py`.
+
+`handwritten_test` has no pull step: the files in git are copied with LF line endings into a folder named after the day and the first 8 characters of their content hash, and registration is skipped when the newest version has the same `content_sha` tag.
 
 A weekly Safety Gate pull with `new_alerts` 0 in `pull.json` is not registered ("no new alerts"); otherwise the version gets the extra tag `new_alerts`. `python ingest/register.py --fetch-base FILE` downloads `alerts.jsonl` of the newest `safetygate_alerts` version and prints `since=<its last alert date>`.
 

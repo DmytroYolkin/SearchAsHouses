@@ -200,3 +200,32 @@ def test_feedback_metrics_from_officer_decisions():
     assert report["feedback_officer_precision"] == 2 / 3
     assert report["feedback_missed_matches"] == 1
     assert ev.feedback_metrics([])["feedback_officer_precision"] is None
+
+
+def test_handwritten_listings_text_recall_and_verdict_share(tmp_path):
+    """#35: gateway-like text, recall@1/@10 per language, BM25 recall and the verdict share."""
+    import json
+
+    import evaluate as ev
+
+    rows = [{"listing_id": "HW-NL-01", "language": "nl", "brand": "VIGA", "title": "Rijgspel",
+             "description": "Houten blokjes", "alert_id": "A"},
+            {"listing_id": "HW-NL-02", "language": "nl", "brand": None, "title": "Knuffel",
+             "description": "", "alert_id": "B"}]
+    (tmp_path / "nl.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    (tmp_path / "fr.jsonl").write_text(json.dumps(
+        {"listing_id": "HW-FR-01", "language": "fr", "brand": "X", "title": "Hochet",
+         "description": "Bois", "alert_id": "C"}), encoding="utf-8")
+    listings = ev.handwritten_queries(tmp_path)
+    assert [x["query"] for x in listings] == ["Hochet. X. Bois", "Rijgspel. VIGA. Houten blokjes",
+                                              "Knuffel"]
+    matcher = [[("C", 0.70)], [("A", 0.62), ("B", 0.40)], [("Z", 0.65), ("B", 0.50)]]
+    bm25 = [[("C", 9.0)], [("Q", 5.0)], [("B", 3.0)]]
+    report = ev.handwritten_metrics(listings, matcher, bm25, threshold=0.60)
+    assert report["handwritten_listings"] == 3 and report["handwritten_recall_at_10"] == 1.0
+    assert report["handwritten_recall_at_1"] == 2 / 3
+    assert report["handwritten_recall_at_10_lang_fr"] == 1.0
+    assert report["handwritten_bm25_recall_at_10"] == 2 / 3
+    assert report["handwritten_flag_rate"] == 1.0  # every best alert reaches 0.60
+    assert report["handwritten_caught_at_threshold"] == 2 / 3  # B only at 0.50
+
