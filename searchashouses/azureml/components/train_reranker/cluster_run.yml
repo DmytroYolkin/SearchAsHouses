@@ -1,0 +1,42 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Run of train_reranker on the cluster (#69) on the outputs of the training pipeline run
+# good_tray_4gmz2csv1m (bundle 5; bundles 7 and 8 reused the same steps): validated alerts,
+# build_pairs train/test/documents, the full matcher and its index. The paths point at those
+# jobs' outputs in the workspace blob store (no subscription ID in them).
+# Why not the pipeline steps themselves: files checked out on Windows have CRLF line endings,
+# so their snapshot differs from the one train.yml uploads from Linux and Azure ML does not
+# reuse the steps (a test submit started validate again and was cancelled).
+# Run from searchashouses/:  az ml job create -f azureml/components/train_reranker/cluster_run.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h) for about 30 min (~$0.10; run bubbly_puppy_n83jt1zxjb).
+type: pipeline
+display_name: train_reranker run
+experiment_name: train-reranker
+description: train_reranker (3,000 training queries) on the outputs of good_tray_4gmz2csv1m.
+settings:
+  default_compute: azureml:cpu-cluster
+
+jobs:
+  reranker:
+    type: command
+    component: ./component.yml
+    inputs:
+      pairs:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/train/
+      test:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/test/
+      documents:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/documents/
+      alerts:
+        type: mltable
+        path: azureml://datastores/workspaceblobstore/paths/azureml/474cff02-f3e5-45f7-ad43-99c34d6352f5/validated/
+      matcher:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/d3e8dfd0-2619-47b0-866d-e6594d3f2c09/model/
+      index:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/796184f1-7ef1-44ac-a26f-b8e9994a5b06/index/
+    limits:
+      timeout: 10800  # 3 h; stop whatever happens
