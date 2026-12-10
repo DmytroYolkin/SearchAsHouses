@@ -67,3 +67,14 @@ CronJob `refresh-index` (`base/refresh-index.yaml`): Fridays 20:00 UTC, the mode
 - Secret once (and every 90 days), from the repo root after `az login`: `bash searchashouses/k8s/create_alerts_secret.sh` -> Secret `alerts-reader` with `ALERTS_CONTAINER_URL` and a SAS token (read + list on the `alerts` container only, HTTPS only), tied to the stored access policy `refresh-index`; deleting that policy revokes the token.
 - Run now: `kubectl -n searchashouses create job --from=cronjob/refresh-index manual-1`, then `kubectl -n searchashouses logs job/manual-1`.
 - Check: `curl http://127.0.0.1:8080/model-info` -> `index.refreshed_at`, `index.alerts`.
+
+## Weekly monitor (#79)
+`monitor.py` reads the screenings and guardrail events of the last 7 days from Postgres. The SQL runs inside the postgres pod, so no password is used, and only counts come back. It checks two signals:
+- **Drift:** the share of screenings without a close alert (top score < 0.45, or no alert at all). It is compared with the 4 weeks before; a change of more than 20 points is an alarm. A fixed level cannot be calibrated without real BelBazaar traffic.
+- **Guardrail rate:** the share of note screenings (llm-guard asked) with a G2-G7 event (injection, rejected LLM note, fallback); G1 cleaning does not count. More than 0.20 is an alarm.
+
+A window with fewer than 20 screenings gives "not enough data", never an alarm.
+
+`.github/workflows/monitor.yml` runs it on Mondays 07:00 UTC on the self-hosted runner (it waits for the runner; GitHub drops a run after 24 h). On an alarm it opens an issue `[monitoring] Weekly monitor: ...` (labels area:monitoring, type:bug), or comments on the one that is still open. The report holds counts only.
+- Locally: `python k8s/monitor.py` (add `--max-guardrail-rate 0 --min-screenings 1` to force an alarm).
+- Forced test from GitHub: `gh workflow run monitor.yml -f max_guardrail_rate=0 -f min_screenings=1` (with the runner started).
