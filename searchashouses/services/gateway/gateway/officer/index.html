@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!-- Officer review page (#81), served by the gateway at GET /officer.
+     Listing, matched alerts and note side by side; the buttons store a decision via /feedback.
+     The script is a separate file (app.js), so the Content-Security-Policy can forbid inline
+     scripts. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SearchAsHouses: officer review</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1d232b; }
+    header { padding: 12px 20px; background: #1f3a5f; color: #fff; }
+    header p { margin: 4px 0 0; font-size: 13px; opacity: 0.9; }
+    main { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 16px; padding: 16px 20px; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    section { background: #fff; border: 1px solid #d9dde3; border-radius: 6px; padding: 12px 14px; }
+    h2 { font-size: 16px; margin: 0 0 10px; }
+    label { display: block; font-size: 13px; margin-top: 8px; }
+    input, textarea, select { width: 100%; box-sizing: border-box; font: inherit; padding: 5px; }
+    textarea { min-height: 130px; }
+    button { margin: 10px 6px 0 0; padding: 6px 12px; font: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: 0.5; }
+    .alert { border-top: 1px solid #e6e8ec; padding: 8px 0; }
+    .alert.cited { background: #fffbea; }
+    .score { float: right; font-variant-numeric: tabular-nums; color: #555; }
+    .muted { color: #5f6670; font-size: 13px; }
+    .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; background: #e8edf4;
+             font-size: 12px; }
+    #verdict { padding: 6px 8px; border-radius: 4px; }
+    #verdict.possible_match { background: #fff3cd; }
+    #verdict.no_match { background: #e6f4ea; }
+    #message { font-size: 13px; }
+  </style>
+  <script src="/officer/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>SearchAsHouses: officer review</strong>
+    <p>Possible matches with EU Safety Gate alerts. The system never decides that a product is
+       dangerous and never removes a listing: you decide.</p>
+  </header>
+  <main>
+    <section>
+      <h2>1. Listing</h2>
+      <form id="listing-form">
+        <label>Listing ID <input name="listing_id" required maxlength="100"></label>
+        <label>Title <input name="title" required maxlength="300"></label>
+        <label>Brand <input name="brand" maxlength="100"></label>
+        <label>Language
+          <select name="language">
+            <option value="">unknown</option><option>nl</option><option>fr</option>
+            <option>en</option>
+          </select>
+        </label>
+        <label>Description <textarea name="description" maxlength="5000"></textarea></label>
+        <button type="submit">Screen listing</button>
+      </form>
+      <p id="verdict" class="muted"></p>
+    </section>
+    <section>
+      <h2>2. Matched alerts</h2>
+      <div id="alerts" class="muted">Screen a listing first.</div>
+    </section>
+    <section>
+      <h2>3. Review note and decision</h2>
+      <div id="note" class="muted">The note appears here for a possible match.</div>
+      <div id="decision" hidden>
+        <label>Matched alert (needed for a confirmed match)
+          <select id="matched-alert"></select>
+        </label>
+        <label>Comment (no personal data)
+          <textarea id="comment" maxlength="1000"></textarea>
+        </label>
+        <button type="button" data-decision="confirmed_match">Confirmed match</button>
+        <button type="button" data-decision="not_a_match">Not a match</button>
+        <button type="button" data-decision="needs_more_info">Needs more info</button>
+      </div>
+      <p id="message"></p>
+    </section>
+  </main>
+</body>
+</html>

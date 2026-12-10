@@ -9,6 +9,7 @@ The API that BelBazaar calls (#46), FastAPI on port 8000. It calls the models se
 | `POST /feedback` | the officer's decision on a screening -> `201 {decision_id, screening_id}`; 404 for an unknown screening, 503 without a database (#56) |
 | `GET /health` | `status` (`ok`, or `degraded` when the models service is down) and the state of both services |
 | `GET /model-info` | bundle version and all bundle tags (git commit, data versions, threshold, metrics) from the models service |
+| `GET /officer` | review page for the compliance officer (#81): http://localhost:8080/officer on the cluster |
 
 Request body of `/screen` (`data/samples/listing_nl.json`): `listing_id`, `title` (1-300 characters), `description` (up to 5,000), optional `brand`, `language` (`nl`/`fr`/`en`), `include_note` (default true).
 
@@ -57,3 +58,17 @@ Without a database the endpoint answers 503.
 ```bash
 curl -X POST localhost:8080/feedback -H "Content-Type: application/json" -d '{"screening_id": "<id>", "decision": "confirmed_match", "matched_alert_id": "SR/03331/26", "risk_types": ["Choking"]}'
 ```
+
+## Officer review page (#81)
+`GET /officer` serves a simple page (`gateway/officer/index.html` + `app.js`, no framework):
+1. The officer enters or pastes the listing and clicks **Screen listing**. The page calls `POST /screen` with `include_note: true`. The database keeps no listing text (#55), so the page screens the listing itself instead of loading an old screening.
+2. Three columns side by side: the listing with the verdict (top similarity vs the bundle threshold), the top 5 alerts (the alerts cited in the note are highlighted; each links to Safety Gate), and the note with its source (`llm` / `template` / ...) and the predicted risk types.
+3. **Confirmed match** (needs the matched alert), **Not a match** and **Needs more info** call `POST /feedback` with the screening ID and an optional comment. After one decision is stored, the buttons are disabled.
+
+Safety:
+- Seller text, alert details and the LLM note are shown with `textContent` only, never as HTML. A test checks that `app.js` has no `innerHTML`, `document.write` or `eval`.
+- The Content-Security-Policy (`default-src 'self'`) allows only the gateway's own script file, no inline scripts. Alert links are shown only for `https://` URLs.
+- The page has no login, like the rest of the local cluster.
+
+Checked in headless Chrome against the production models and llm-guard services, with a local SQLite database: the Dutch sample gave a possible match 0.695 with an LLM note citing SR/03331/26; the confirmed match was stored; a listing with `<img onerror>` and `<script>` stayed plain text. The browser console had no CSP errors (only the favicon 404).
+
