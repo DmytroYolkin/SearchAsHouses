@@ -84,6 +84,35 @@ def test_the_prompt_fences_the_data():
     assert "Small parts" in user  # the alert's danger text is given
 
 
+def test_the_request_asks_for_a_possible_match_summary(monkeypatch):
+    """#183: the Azure request carries the 'Possible match:' hint in the prompt and the schema."""
+    sent = {}
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": GOOD}}]}).encode()
+
+    def fake_urlopen(request, timeout):
+        sent["body"] = json.loads(request.data)
+        return Answer()
+
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.invalid")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(g4.urllib.request, "urlopen", fake_urlopen)
+    note = g4.llm_note(LISTING, HAZARDS, ALERTS, g4.azure_client())
+    assert note["summary"].startswith("Possible match")
+    schema = sent["body"]["response_format"]["json_schema"]
+    assert schema["strict"] is True
+    assert "Possible match:" in schema["schema"]["properties"]["summary"]["description"]
+    assert "Start the summary with 'Possible match:'" in sent["body"]["messages"][0]["content"]
+
+
 @pytest.mark.skipif(not os.environ.get("AZURE_OPENAI_API_KEY"), reason="needs Azure OpenAI")
 def test_the_real_llm_gives_a_valid_note():
     note = g4.llm_note(LISTING, HAZARDS, ALERTS, g4.azure_client())

@@ -76,6 +76,25 @@ def test_a_legal_conclusion_gives_the_template(monkeypatch):
     assert result["guardrails"]["fallback_reason"] == "WordingError"
 
 
+def test_a_matches_summary_gives_the_template(monkeypatch):
+    """#183: gpt-4.1-mini wrote 'matches' instead of 'possible match'; G6 still rejects it."""
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    summary = "The listing matches EU Safety Gate alert SR/03331/26 for a wooden xylophone."
+    result = review(FakeLLM(answer(["SR/03331/26"], summary=summary)))
+    assert result["source"] == "template"
+    assert result["guardrails"]["fallback_reason"] == "WordingError"
+
+
+def test_the_summary_the_prompt_asks_for_passes(monkeypatch):
+    """#183: the prompt asks for a summary that starts with 'Possible match:'; G6 accepts it."""
+    monkeypatch.setenv("LLM_ENABLED", "true")
+    fake = FakeLLM(answer(["SR/03331/26"], summary="Possible match: SR/03331/26, a wooden "
+                                                   "xylophone with small screws."))
+    result = review(fake)
+    assert result["source"] == "llm" and result["guardrails"]["fallback_reason"] is None
+    assert "Start the summary with 'Possible match:'" in fake.chats[0][0]["content"]
+
+
 def test_bad_json_gives_the_template_after_one_retry(monkeypatch):
     monkeypatch.setenv("LLM_ENABLED", "true")
     fake = FakeLLM("not json")
