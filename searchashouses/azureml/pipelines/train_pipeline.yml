@@ -1,7 +1,8 @@
 $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 # The training pipeline (#30): raw alerts -> registered searchashouses-bundle.
 #   validate_alerts -> translate_nl_fr (parallel job, #36/#37) -> build_pairs
-#   -> train_hazard + train_matcher -> build_index -> evaluate -> register_bundle
+#   -> train_hazard + train_matcher -> build_index -> train_reranker (#69) + evaluate
+#   -> register_bundle
 # Components come from this repo (not from registered versions), so the code that runs is the
 # code of the commit passed as git_commit. Unchanged steps are reused by Azure ML.
 # Run from searchashouses/ (train.yml does this in #32):
@@ -82,6 +83,19 @@ jobs:
       alerts: ${{parent.jobs.validate.outputs.validated}}
     limits:
       timeout: 3600
+
+  reranker:  # #69: re-orders the matcher's top 20; recall with and without in MLflow
+    type: command
+    component: ../components/train_reranker/component.yml
+    inputs:
+      pairs: ${{parent.jobs.pairs.outputs.train}}
+      test: ${{parent.jobs.pairs.outputs.test}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      index: ${{parent.jobs.index.outputs.index}}
+    limits:
+      timeout: 10800  # 3 h (about 1 h measured)
 
   evaluate:
     type: command

@@ -1,0 +1,84 @@
+$schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
+# Issue #69. Runs in the training pipeline after build_index (#30).
+type: command
+name: train_reranker
+display_name: Train re-ranker
+version: "1"
+description: >-
+  Fine-tunes a multilingual cross-encoder that re-orders the matcher's top 20 alerts, combined
+  with barcode, brand and model-number match and the matcher's cosine in one linear layer. Logs
+  recall@1/5/10 with and without the re-ranker (validation and test) to MLflow.
+
+inputs:
+  pairs:
+    type: uri_folder
+    description: train output of build_pairs (the anchors are the training queries)
+  test:
+    type: uri_folder
+    description: test output of build_pairs (only to report recall with and without)
+  documents:
+    type: uri_folder
+    description: documents output of build_pairs (alert texts)
+  alerts:
+    type: mltable
+    description: validated alerts of validate_alerts (barcodes, brand, model for the features)
+  matcher:
+    type: uri_folder
+    description: model output of train_matcher
+  index:
+    type: uri_folder
+    description: index output of build_index (the candidates come from it)
+  candidates:
+    type: integer
+    default: 20
+    description: Top k of the matcher that the re-ranker re-orders
+  negatives:
+    type: integer
+    default: 7
+    description: Wrong alerts (the best-ranked ones) next to the right one in a training group
+  max_queries:
+    type: integer
+    default: 3000
+    description: Training queries (a seeded sample; 0 = all, slow on CPU)
+  epochs:
+    type: integer
+    default: 1
+  lr:
+    type: number
+    default: 0.00002
+  head_lr:
+    type: number
+    default: 0.01
+    description: Learning rate of the linear layer over cross-encoder score and features
+  unfreeze_layers:
+    type: integer
+    default: 4
+    description: Top cross-encoder layers that learn (of 12); the rest stays frozen
+  seed:
+    type: integer
+    default: 42
+
+outputs:
+  model:
+    type: uri_folder
+    description: cross_encoder/ + reranker_config.json (weights) + metrics.json
+
+code: ./src
+environment: azureml:train-cpu:1
+command: >-
+  python train_reranker.py
+  --pairs ${{inputs.pairs}}
+  --test ${{inputs.test}}
+  --documents ${{inputs.documents}}
+  --alerts ${{inputs.alerts}}
+  --matcher ${{inputs.matcher}}
+  --index ${{inputs.index}}
+  --candidates ${{inputs.candidates}}
+  --negatives ${{inputs.negatives}}
+  --max-queries ${{inputs.max_queries}}
+  --epochs ${{inputs.epochs}}
+  --lr ${{inputs.lr}}
+  --head-lr ${{inputs.head_lr}}
+  --unfreeze-layers ${{inputs.unfreeze_layers}}
+  --seed ${{inputs.seed}}
+  --output ${{outputs.model}}

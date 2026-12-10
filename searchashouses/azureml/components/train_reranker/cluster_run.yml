@@ -1,0 +1,73 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Run of train_reranker on the cluster (#69) on the outputs of the full training pipeline:
+#   validate -> translate -> pairs -> matcher -> index -> train_reranker.
+# The first five steps use the same component files and inputs as train_pipeline.yml, so Azure ML
+# reuses their outputs from the last pipeline run; only the re-ranker runs (no register step).
+# Run from searchashouses/:  az ml job create -f azureml/components/train_reranker/cluster_run.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h) for about 1 h (~$0.20).
+type: pipeline
+display_name: train_reranker run
+experiment_name: train-reranker
+description: Reused training pipeline steps -> train_reranker (3,000 training queries).
+settings:
+  default_compute: azureml:cpu-cluster
+
+jobs:
+  validate:
+    type: command
+    component: ../validate_alerts/component.yml
+    inputs:
+      alerts:
+        type: uri_folder
+        path: azureml:safetygate_alerts:1
+
+  translate:
+    type: parallel
+    component: ../translate_nl_fr/component.yml
+    inputs:
+      alerts:
+        path: ${{parent.jobs.validate.outputs.validated}}
+        mode: direct
+      share: 0.3
+
+  pairs:
+    type: command
+    component: ../build_pairs/component.yml
+    inputs:
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      listings:
+        type: uri_folder
+        path: azureml:abo_listings:1
+      translations: ${{parent.jobs.translate.outputs.translations}}
+
+  matcher:
+    type: command
+    component: ../train_matcher/component.yml
+    inputs:
+      pairs: ${{parent.jobs.pairs.outputs.train}}
+      max_pairs: 0
+    limits:
+      timeout: 10800
+
+  index:
+    type: command
+    component: ../build_index/component.yml
+    inputs:
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+    limits:
+      timeout: 3600
+
+  reranker:
+    type: command
+    component: ./component.yml
+    inputs:
+      pairs: ${{parent.jobs.pairs.outputs.train}}
+      test: ${{parent.jobs.pairs.outputs.test}}
+      documents: ${{parent.jobs.pairs.outputs.documents}}
+      alerts: ${{parent.jobs.validate.outputs.validated}}
+      matcher: ${{parent.jobs.matcher.outputs.model}}
+      index: ${{parent.jobs.index.outputs.index}}
+    limits:
+      timeout: 10800  # 3 h; stop whatever happens
