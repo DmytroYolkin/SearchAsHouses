@@ -1,0 +1,17 @@
+# Packages of the embed-cpu environment (#76): translate-cpu (#36) without the MarianMT tokenizer
+# packages, plus Pillow to read the photos. Exact versions; pillow 13.0.0 has a cp311 manylinux
+# wheel (checked with pip --dry-run --platform manylinux_2_28_x86_64).
+name: embed-cpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cpu
+      - torch==2.15.0+cpu
+      - transformers==5.24.1
+      - pillow==13.0.0
+      - azureml-core==1.61.0.post4
+      - azureml-dataset-runtime[pandas,fuse]==1.62.0.post1
+      - mltable==1.7.0

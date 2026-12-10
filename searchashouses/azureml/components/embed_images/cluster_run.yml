@@ -1,0 +1,22 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Run of the embed_images parallel job on cpu-cluster (#76): all 4,890 photos of abo_photos:1.
+# Run from searchashouses/:
+#   az ml job create -f azureml/components/embed_images/cluster_run.yml
+# Cost: about 10-15 min of cpu-cluster ($0.204/h), plus the first build of embed-cpu.
+type: pipeline
+display_name: embed_images run
+experiment_name: embed-images
+settings:
+  default_compute: azureml:cpu-cluster
+
+inputs:
+  images:
+    type: uri_folder
+    path: azureml:abo_photos:1
+
+jobs:
+  embed:
+    type: parallel
+    component: ./component.yml
+    inputs:
+      images: ${{parent.inputs.images}}
