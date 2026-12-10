@@ -1,0 +1,49 @@
+$schema: https://azuremlschemas.azureedge.net/latest/parallelComponent.schema.json
+# Issue #76. A parallel job: the files of the photo folder are cut into mini-batches of 64; every
+# worker process loads CLIP once (init) and embeds one mini-batch per run() call. The image
+# embeddings are for image similarity in matching (#77).
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h); the 4,890 ABO photos take about 10-15 min of
+# node time, plus the first build of embed-cpu.
+type: parallel
+name: embed_images
+display_name: Embed product photos with CLIP
+version: "1"
+description: >-
+  Embeds product photos with the image tower of CLIP ViT-B/32 (laion/CLIP-ViT-B-32-laion2B-s34B-b79K,
+  MIT) into L2-normalized 512-number vectors, in mini-batches of files.
+
+inputs:
+  images:
+    type: uri_folder
+    description: A folder of photos (abo_photos:1 = images/<xx>/<id>.jpg + photo_subset.csv)
+  batch_size:
+    type: integer
+    default: 32
+    description: Images per model call inside a mini-batch
+
+outputs:
+  embeddings:
+    type: uri_folder
+    description: one JSON line per file {image, embedding} (parallel_run_step.txt)
+
+input_data: ${{inputs.images}}
+mini_batch_size: "64"  # files per mini-batch
+resources:
+  instance_count: 1  # the 6-vCPU family quota allows one D4s_v3 node
+max_concurrency_per_instance: 2  # 2 processes x 2 torch threads = the 4 vCPUs
+mini_batch_error_threshold: 0  # a failed mini-batch (after its retries) fails the step
+retry_settings:
+  max_retries: 2
+  timeout: 600  # seconds per mini-batch
+logging_level: INFO
+
+task:
+  type: run_function
+  code: ./src
+  entry_script: embed_images.py
+  environment: azureml:embed-cpu:1
+  program_arguments: >-
+    --root ${{inputs.images}}
+    --threads 2
+    --batch-size ${{inputs.batch_size}}
+  append_row_to: ${{outputs.embeddings}}

@@ -1,0 +1,10 @@
+$schema: https://azuremlschemas.azureedge.net/latest/environment.schema.json
+# Environment of the embed_images parallel job (issue #76). Separate from train-cpu and
+# translate-cpu, so their images (and the reuse of the steps that use them) stay unchanged.
+# Without torchvision, transformers uses CLIP's PIL image processor (checked locally).
+# Register (from searchashouses/): az ml environment create -f azureml/environments/embed-cpu.yml
+name: embed-cpu
+version: "1"
+description: torch (CPU), transformers and Pillow for CLIP image embeddings, and the parallel job packages (azureml-core, azureml-dataset-runtime, mltable) on Python 3.11.
+image: mcr.microsoft.com/azureml/openmpi4.1.0-ubuntu22.04:20261122.v1
+conda_file: embed-cpu.conda.yml
