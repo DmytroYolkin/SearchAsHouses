@@ -170,7 +170,12 @@ jobs:
                     f"| {show(method + '_false_flags_per_1000')} |")
           print(f"\nHazard macro-F1 {show('hazard_macro_f1')} vs TF-IDF + LR {show('tfidf_macro_f1')} "
                 f"(gap {show('hazard_gap_points')} points, 95% interval {show('hazard_gap_low_points')} "
-                f"to {show('hazard_gap_high_points')})")
+                f"to {show('hazard_gap_high_points')}) on English alert texts")
+          print(f"\nHazard on EN/NL/FR listing views (target >= +5, #113): {show('hazard_views_macro_f1')} "
+                f"vs TF-IDF + LR {show('tfidf_views_macro_f1')} (gap {show('hazard_views_gap_points')} "
+                f"points, 95% interval {show('hazard_views_gap_low_points')} to "
+                f"{show('hazard_views_gap_high_points')}; NL {show('hazard_views_nl_gap_points')}, "
+                f"FR {show('hazard_views_fr_gap_points')})")
           for path in glob.glob("out/**/country.json", recursive=True)[:1]:  # #72
               table = json.load(open(path))
               print("\n| Origin country (matcher) | test alerts | recall@10 | flag rate |")
