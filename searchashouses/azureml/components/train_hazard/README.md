@@ -22,6 +22,8 @@ Trains the multilingual multi-label hazard classifier: it reads a product text a
 | `src/train_hazard.py` | Model, training loop, saving, MLflow logging (needs torch + transformers: environment `train-cpu`) |
 | `component.yml` | Azure ML component: input `documents`, settings `epochs`, `unfreeze_layers`, `lr`, `val_share`, `seed`; output `model` |
 | `cluster_run.yml` | Pipeline job for a cluster run: validate_alerts:1 -> build_pairs:1 -> train_hazard (4 h timeout) |
+| `src/hazard_rai.py` | One risk type of the classifier as an MLflow sklearn-flavour model + the RAI train/test tables (#73) |
+| `rai_check.yml` | Pipeline job: RAI tables -> the registry's RAI constructor on the registered `hazard-rai` model (#73) |
 
 ## Output folder
 | Path | Content |
@@ -41,4 +43,27 @@ Cluster run and registration (Azure, costs credit: cpu-cluster about 35 min, ~$0
 ```bash
 az ml job create -f azureml/components/train_hazard/cluster_run.yml
 az ml component create -f azureml/components/train_hazard/component.yml
+```
+
+## Responsible AI format (#73)
+The Azure ML RAI dashboard (#74) needs the classifier in a form its components can load.
+- **Text component gone:** Microsoft removed `rai_text_insights` (the RAI text dashboard) from the `azureml` registry in August 2025 (azureml-assets PR #4376); `az ml component show --registry-name azureml --name rai_text_insights` answers "Could not find component". Only the tabular components are left (constructor, error analysis, explanation, counterfactual, causal, gather, scorecard; version 0.22.0, environment `responsibleai-tabular` 28: Python 3.11, responsibleai 0.36).
+- **What the tabular components accept:** a binary or multiclass classifier saved as an MLflow model in the **sklearn flavour** (the constructor unwraps it and calls `predict()` / `predict_proba()`), and train/test tables (MLTable or Parquet) whose string columns are all declared categorical.
+- **How the hazard classifier fits:** `src/hazard_rai.py` shows the multi-label classifier one risk type at a time (default `Chemical`: 120 of the 295 test alerts).
+  - `HazardLabelModel.predict_proba(table)` runs the classifier on the `text` column and returns `[P(no label), P(label)]`
+  - `predict()` applies the label's own threshold from `hazard_config.json` (Chemical 0.55), as the models service does
+  - the other columns (`language`, `view`, `category`, `origin`, `words`) are cohorts for the error analysis; the model ignores them
+  - the model files (encoder, head, config) are inside the pickled object as bytes, so the MLflow folder is self-contained (~490 MB); they are loaded with torch on the first prediction, and predictions are cached per text
+  - saved with plain `pickle`, the class taken from the module `hazard_rai` (shipped in the model's `code/` folder): a first try from the script itself pickled the class of `__main__` by value with cloudpickle, and another cloudpickle version could not read it (`Can't get attribute '_class_setstate'`)
+  - the MLflow `conda.yaml` lists only what the RAI environment lacks: CPU torch 2.15.0 (extra index download.pytorch.org/whl/cpu) and transformers 5.24.1; the components install it with `use_model_dependency: true`
+- **Tables** (`hazard_rai.py data`): test = every listing view of the test alerts (EN, NL, FR title and description, 933 rows: the texts the models service gets); train = 1,000 random training alerts (English alert text, view `alert`); `target` = 1 when the alert's risk types map to the label (same map as train_hazard). Category and origin country with fewer than 10 test alerts become `Other` / `other`; no country = `unknown`.
+
+Save and register (free: storage only), from `searchashouses/`, with mlflow, torch and transformers installed:
+```bash
+python azureml/components/train_hazard/src/hazard_rai.py model --hazard services/models/bundle/hazard --label Chemical --output <folder>
+az ml model create --name hazard-rai --type mlflow_model --path <folder> --tags bundle_version=7 label=Chemical
+```
+Check that the RAI constructor accepts it (Azure, costs credit: cpu-cluster about 20 min, ~$0.07):
+```bash
+az ml job create -f azureml/components/train_hazard/rai_check.yml
 ```

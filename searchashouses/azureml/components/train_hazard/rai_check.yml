@@ -1,0 +1,54 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Check for #73: does the Azure ML RAI constructor accept the hazard classifier?
+# rai_data builds the train/test tables (hazard_rai.py data) from the build_pairs outputs of the
+# training pipeline run good_tray_4gmz2csv1m (bundle 5; bundles 7-10 reused the same steps),
+# then the registry component rai_tabular_insight_constructor loads the registered MLflow model
+# hazard-rai (installs torch + transformers from its conda.yaml) and scores the test table.
+# The full dashboard (error analysis, gather, scorecard) is azureml/pipelines/rai_pipeline.yml (#74).
+# Run from searchashouses/:  az ml job create -f azureml/components/train_hazard/rai_check.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h) for about 20 min (~$0.07).
+type: pipeline
+display_name: hazard RAI constructor check
+experiment_name: hazard-rai
+description: rai_tabular_insight_constructor on hazard-rai (risk type Chemical).
+settings:
+  default_compute: azureml:cpu-cluster
+
+jobs:
+  rai_data:
+    type: command
+    code: ./src
+    environment: azureml:train-cpu:1
+    command: >-
+      python hazard_rai.py data --documents ${{inputs.documents}} --test ${{inputs.test}}
+      --label Chemical --train-table ${{outputs.train}} --test-table ${{outputs.test_table}}
+    inputs:
+      documents:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/documents/
+      test:
+        type: uri_folder
+        path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/test/
+    outputs:
+      train:
+        type: mltable
+      test_table:
+        type: mltable
+
+  constructor:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_insight_constructor/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      title: Hazard classifier - Chemical
+      task_type: classification
+      model_input:
+        type: mlflow_model
+        path: azureml:hazard-rai:1
+      model_info: hazard-rai:1
+      train_dataset: ${{parent.jobs.rai_data.outputs.train}}
+      test_dataset: ${{parent.jobs.rai_data.outputs.test_table}}
+      target_column_name: target
+      categorical_column_names: '["text", "language", "view", "category", "origin"]'
+      use_model_dependency: true  # classes left out: RAI takes them from the target (0, 1)
