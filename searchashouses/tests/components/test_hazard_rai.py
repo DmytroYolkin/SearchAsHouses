@@ -129,3 +129,12 @@ def test_a_model_class_from_main_is_refused(tmp_path):
 
     with pytest.raises(TypeError, match="__main__"):
         hr.save_mlflow_model(HazardLabelModel(model_files(), "Chemical"), tmp_path / "m")
+
+
+def test_cohorts_name_categorical_values_by_their_sorted_position():
+    test = [{"language": lang, "view": "title", "category": "Toys"} for lang in ("nl", "en", "fr")]
+    cohorts = {c["name"]: c["cohort_filter_list"] for c in hr.cohort_definitions(test)}
+    assert cohorts["English"] == [{"method": "includes", "arg": [0], "column": "language"}]
+    assert cohorts["French"][0]["arg"] == [1] and cohorts["Dutch"][0]["arg"] == [2]
+    assert cohorts["Titles"][0]["arg"] == [0]
+    assert "Descriptions" not in cohorts and "Clothing and textiles" not in cohorts  # no rows

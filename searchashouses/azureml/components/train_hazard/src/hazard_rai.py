@@ -245,6 +245,27 @@ def rai_tables(documents: list[dict], test_pairs: list[dict], label: str = DEFAU
     return train, test
 
 
+# Predefined cohorts for the scorecard (#74): name -> (column, value).
+COHORTS = [("English", "language", "en"), ("Dutch", "language", "nl"),
+           ("French", "language", "fr"), ("Titles", "view", "title"),
+           ("Descriptions", "view", "description"),
+           ("Clothing and textiles", "category", "Clothing, textiles and fashion items")]
+
+
+def cohort_definitions(test: list[dict], cohorts=COHORTS) -> list[dict]:
+    """Cohorts in the RAI filter format: an 'includes' filter on a categorical column names the
+    value by its position in the sorted values of the test table (erroranalysis encodes the
+    columns with sklearn's OrdinalEncoder, which sorts them), not by the value itself.
+    Cohorts whose value is missing from the test table are left out."""
+    result = []
+    for name, column, value in cohorts:
+        values = sorted({r[column] for r in test})
+        if value in values:
+            result.append({"name": name, "cohort_filter_list": [
+                {"method": "includes", "arg": [values.index(value)], "column": column}]})
+    return result
+
+
 def write_table(rows: list[dict], folder: Path) -> None:
     """data.jsonl + MLTable (one JSON object per line), the format validate_alerts also uses."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -269,6 +290,7 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--train-rows", type=int, default=TRAIN_ROWS)
     d.add_argument("--train-table", type=Path, required=True)
     d.add_argument("--test-table", type=Path, required=True)
+    d.add_argument("--cohorts", type=Path, help="file for the scorecard's predefined cohorts")
     args = parser.parse_args(argv)
 
     if args.command == "model":
@@ -282,6 +304,9 @@ def main(argv: list[str] | None = None) -> None:
                              args.train_rows)
     write_table(train, args.train_table)
     write_table(test, args.test_table)
+    if args.cohorts:
+        args.cohorts.parent.mkdir(parents=True, exist_ok=True)
+        args.cohorts.write_text(json.dumps(cohort_definitions(test), indent=2), encoding="utf-8")
     for name, rows in (("train", train), ("test", test)):
         positives = sum(r[TARGET] for r in rows)
         print(f"{name}: {len(rows)} rows, {positives} with {args.label}, "

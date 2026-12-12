@@ -1,6 +1,6 @@
 # azureml/pipelines
 
-Pipeline jobs that chain the components: `train_pipeline.yml` (#30) and `rai_pipeline.yml` (#74). Commands run from `searchashouses/`.
+Pipeline jobs that chain the components: `train_pipeline.yml` (#30) and `rai_pipeline.yml` (#74, with `rai_scorecard.json`). Commands run from `searchashouses/`.
 
 ## train_pipeline.yml (#30)
 `validate_alerts -> build_pairs -> train_hazard + train_matcher -> build_index -> evaluate -> register_bundle`, from the raw alerts to a registered `searchashouses-bundle`.
@@ -23,3 +23,25 @@ az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit
 az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit=$(git rev-parse HEAD) inputs.alerts.path=azureml:safetygate_alerts:2 inputs.alerts_version=2
 ```
 Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), a full run about 1.5 h (~$0.30), less with reuse. Run `python azureml/setup/check_idle.py` afterwards.
+
+## rai_pipeline.yml (#74)
+Responsible AI dashboard + scorecard for the hazard classifier, one risk type at a time (default `Chemical`). Built from the `azureml` registry's tabular RAI components 0.22.0: the text component was removed in August 2025, so the classifier is wrapped as a binary sklearn-flavour MLflow model (`hazard-rai`, see `components/train_hazard/README.md`, #73).
+
+`rai_data -> constructor -> error_analysis -> gather -> scorecard`
+
+| Step | What |
+|---|---|
+| `rai_data` | `hazard_rai.py data` (environment train-cpu): train table (1,000 training alerts), test table (933 EN/NL/FR listing views of the 295 test alerts), `cohorts.json` for the scorecard |
+| `constructor` | `rai_tabular_insight_constructor`: loads `hazard-rai` (installs CPU torch + transformers from its conda.yaml), scores the test table; string columns declared categorical |
+| `error_analysis` | `rai_tabular_erroranalysis`: error tree (depth 3) over language, view, category, origin and words; heatmap over language x category |
+| `gather` | `rai_tabular_insight_gather`: one dashboard, linked to the model `hazard-rai` (studio: Models -> hazard-rai -> Responsible AI) |
+| `scorecard` | `rai_tabular_score_card`: PDF with accuracy/recall/precision/F1 and their targets (`rai_scorecard.json`), data explorer, recall and precision gaps over language and origin, predefined cohorts (English, Dutch, French, Titles, Descriptions, Clothing and textiles) |
+
+- **Not used:** the explanation component (with the text as one categorical column, a feature importance would only say "text"); counterfactual and causal (text inputs cannot be changed feature by feature).
+- **Cohort filters:** an `includes` filter names a category by its position in the sorted values of the test table (erroranalysis encodes columns with sklearn's OrdinalEncoder), so `rai_data` writes `cohorts.json` from the same table instead of a fixed file.
+- **Inputs:** `documents` and `test` = build_pairs outputs of `good_tray_4gmz2csv1m` (bundle 5; bundles 7-10 reused them) by path, `model` / `model_info` = `hazard-rai:1`, `label`.
+
+```bash
+az ml job create -f azureml/pipelines/rai_pipeline.yml
+```
+Cost: cpu-cluster, five steps one after another, about 45 min (~$0.15); each RAI step pulls the responsibleai-tabular image and installs torch. Run `python azureml/setup/check_idle.py` afterwards.

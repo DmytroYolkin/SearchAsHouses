@@ -1,0 +1,102 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Responsible AI dashboard for the hazard classifier (#74), built from the azureml registry's
+# tabular RAI components (the text component was removed in August 2025, see
+# components/train_hazard/README.md, #73):
+#   rai_data (hazard_rai.py data: train/test tables from the build_pairs outputs)
+#   -> constructor (loads the registered MLflow model hazard-rai, scores the 933 test texts)
+#   -> error analysis (tree + heatmap over language and category)
+#   -> gather (one dashboard, shown in studio under the model and the job)
+#   -> scorecard (PDF: metrics + targets from rai_scorecard.json, gaps over language and origin,
+#      cohorts.json from rai_data)
+# Inputs default to the build_pairs outputs of good_tray_4gmz2csv1m (bundle 5; bundles 7-10
+# reused those steps) and hazard-rai:1 (bundle 7's classifier, risk type Chemical).
+# Run from searchashouses/:  az ml job create -f azureml/pipelines/rai_pipeline.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), 5 steps one after another, about 45 min (~$0.15).
+type: pipeline
+display_name: hazard RAI dashboard
+experiment_name: hazard-rai
+description: Responsible AI dashboard + scorecard for the hazard classifier (risk type Chemical).
+settings:
+  default_compute: azureml:cpu-cluster
+
+inputs:
+  documents:
+    type: uri_folder
+    path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/documents/
+  test:
+    type: uri_folder
+    path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/test/
+  label: Chemical
+  model:
+    type: mlflow_model
+    path: azureml:hazard-rai:1
+  model_info: hazard-rai:1
+
+jobs:
+  rai_data:
+    type: command
+    code: ../components/train_hazard/src
+    environment: azureml:train-cpu:1
+    command: >-
+      python hazard_rai.py data --documents ${{inputs.documents}} --test ${{inputs.test}}
+      --label ${{inputs.label}} --train-table ${{outputs.train}} --test-table ${{outputs.test_table}}
+      --cohorts ${{outputs.cohorts}}
+    inputs:
+      documents: ${{parent.inputs.documents}}
+      test: ${{parent.inputs.test}}
+      label: ${{parent.inputs.label}}
+    outputs:
+      train:
+        type: mltable
+      test_table:
+        type: mltable
+      cohorts:
+        type: uri_file  # cohorts.json for the scorecard (category positions of this test table)
+
+  constructor:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_insight_constructor/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      title: Hazard classifier - Chemical
+      task_type: classification
+      model_input: ${{parent.inputs.model}}
+      model_info: ${{parent.inputs.model_info}}
+      train_dataset: ${{parent.jobs.rai_data.outputs.train}}
+      test_dataset: ${{parent.jobs.rai_data.outputs.test_table}}
+      target_column_name: target
+      categorical_column_names: '["text", "language", "view", "category", "origin"]'
+      use_model_dependency: true
+
+  error_analysis:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_erroranalysis/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      rai_insights_dashboard: ${{parent.jobs.constructor.outputs.rai_insights_dashboard}}
+      max_depth: 3
+      filter_features: '["language", "category"]'
+
+  gather:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_insight_gather/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      constructor: ${{parent.jobs.constructor.outputs.rai_insights_dashboard}}
+      insight_1: ${{parent.jobs.error_analysis.outputs.error_analysis}}
+
+  scorecard:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_score_card/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      dashboard: ${{parent.jobs.gather.outputs.dashboard}}
+      pdf_generation_config:
+        type: uri_file
+        path: ./rai_scorecard.json
+        mode: download
+      predefined_cohorts_json: ${{parent.jobs.rai_data.outputs.cohorts}}
