@@ -101,8 +101,10 @@ def slug(label: str) -> str:
 
 
 def log_results(mlflow, metrics: dict, config: dict) -> None:
-    """Macro-F1, F1 per label and the threshold per label as MLflow metrics, config as a file."""
-    mlflow.log_metrics({k: float(v) for k, v in metrics.items() if k != "val_per_label_f1"})
+    """F1 per label, the threshold per label and the other numbers as MLflow metrics, config as
+    a file. val_macro_f1 is not logged again: it was logged after every epoch (#71)."""
+    mlflow.log_metrics({k: float(v) for k, v in metrics.items()
+                        if k not in ("val_per_label_f1", "val_macro_f1")})
     mlflow.log_metrics({f"f1_{slug(k)}": v for k, v in metrics["val_per_label_f1"].items()})
     mlflow.log_metrics({f"threshold_{slug(k)}": v for k, v in config["thresholds"].items()})
     mlflow.log_dict(config, "hazard_config.json")
@@ -155,13 +157,17 @@ def train(args) -> dict:
             loss.backward()
             optimizer.step()
             total, steps = total + loss.item(), steps + 1
-        print(f"epoch {epoch}: train loss {total / steps:.4f} ({time.time() - started:.0f} s)")
+        # Validation macro-F1 after every epoch (thresholds tuned on the validation part, as
+        # at the end): the sweep's early termination compares trials on it (#71).
+        probs = predict(model, tokenizer, [r["text"] for r in val_part], args.max_length)
+        thresholds = hl.choose_thresholds(probs, y_val)
+        result = hl.scores(probs, y_val, thresholds, labels)
+        print(f"epoch {epoch}: train loss {total / steps:.4f}, val macro-F1 "
+              f"{result['macro_f1']:.4f} ({time.time() - started:.0f} s)")
         if mlflow:
             mlflow.log_metric("train_loss", total / steps, step=epoch)
+            mlflow.log_metric("val_macro_f1", result["macro_f1"], step=epoch)
 
-    probs = predict(model, tokenizer, [r["text"] for r in val_part], args.max_length)
-    thresholds = hl.choose_thresholds(probs, y_val)
-    result = hl.scores(probs, y_val, thresholds, labels)
     at_half = hl.scores(probs, y_val, [hl.DEFAULT_THRESHOLD] * len(labels), labels)
     metrics = {"val_macro_f1": result["macro_f1"], "val_macro_f1_at_0_5": at_half["macro_f1"],
                "val_per_label_f1": result["per_label_f1"], "train_alerts": len(train_part),

@@ -1,6 +1,6 @@
 # train_hazard
 
-Trains the multilingual multi-label hazard classifier: it reads a product text and gives a probability for every risk type (Chemical, Choking, Electric shock, ...), with one decision threshold per risk type. Built in #24 (code), #25 (component.yml, MLflow, cluster run); the sweep comes in #71.
+Trains the multilingual multi-label hazard classifier: it reads a product text and gives a probability for every risk type (Chemical, Choking, Electric shock, ...), with one decision threshold per risk type. Built in #24 (code), #25 (component.yml, MLflow, cluster run); in the training pipeline it runs as a sweep (#71, see `azureml/pipelines/README.md`).
 
 ## How it works
 - **Input:** the `documents` output of build_pairs (`alerts.jsonl`). Only `split == "train"` alerts are used, so the test alerts stay unseen for evaluate (#27). 15% of them (random, seed 42) form a validation part.
@@ -13,7 +13,7 @@ Trains the multilingual multi-label hazard classifier: it reads a product text a
 - **Class weights:** `pos_weight = sqrt(negatives / positives)`, capped at 30, so rare risk types are not ignored.
 - **Thresholds:** for every label, the threshold (0.05 to 0.95) with the best F1 on the validation part. With fewer than 5 validation positives it stays 0.5.
 - **Why a random validation split:** a time-based one (newest 15%) was tried in #25: it held back exactly the alerts closest to the test period and left too few rare positives, and test macro-F1 dropped (0.553 -> 0.470).
-- **MLflow (in Azure ML):** the settings as parameters, `train_loss` per epoch, `val_macro_f1`, `val_macro_f1_at_0_5`, `f1_<label>` and `threshold_<label>` as metrics, and `hazard_config.json` as a file.
+- **MLflow (in Azure ML):** the settings as parameters, `train_loss` and `val_macro_f1` per epoch (validation thresholds tuned after every epoch, so the sweep can stop weak trials early, #71), `val_macro_f1_at_0_5`, `f1_<label>` and `threshold_<label>` as metrics, and `hazard_config.json` as a file.
 
 ## Files
 | File | What |
