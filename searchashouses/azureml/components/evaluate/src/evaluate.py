@@ -6,7 +6,9 @@ Matching (the test pairs of build_pairs: alert views + normal ABO listings):
     that have queries in every language, #37). For the matcher also recall@10 and flag rate per
     origin country of the alert (#72, fairness check; table in country.json).
 Risk types (the test alerts of the documents): hazard classifier vs TF-IDF + LR -> macro-F1,
-    the gap and its bootstrap 95% interval.
+    the gap and its bootstrap 95% interval, on the English alert texts and (#199) on the
+    EN/NL/FR listing views of the same alerts (the build_pairs test queries with a right alert:
+    what /screen classifies; the target since #113), overall and per language.
 Hand-written listings (#35, optional input): matcher and BM25 recall@10 (overall and per
     language) on the BelBazaar-style test listings of data/samples/handwritten, and the share
     that the verdict threshold flags. Not used for the deploy flag.
@@ -265,11 +267,36 @@ def hazard_probs(hazard_dir: Path, texts: list[str]) -> tuple[list, dict]:
     return probs, config
 
 
-def hazard_metrics(documents: list[dict], hazard_dir: Path) -> dict:
-    """Hazard classifier vs TF-IDF + LR on the test alerts (macro-F1, gap, bootstrap interval)."""
+def grouped_gap(model, base, targets, groups: list[list[int]], prefix: str) -> dict:
+    """macro-F1 of the hazard model and TF-IDF + LR on rows grouped by alert, the gap in points
+    and its bootstrap 95% interval. A round resamples whole alerts, so all views of an alert
+    stay together. model / base = (probabilities per row, thresholds per label)."""
+    def scorer(probs, thresholds):
+        def score(picked):
+            rows = [r for g in picked for r in groups[g]]
+            return m.macro_f1([probs[r] for r in rows], [targets[r] for r in rows], thresholds)
+        return score
+
+    model_f1, base_f1 = scorer(*model), scorer(*base)
+    everything = list(range(len(groups)))
+    gap = m.bootstrap_gap(model_f1, base_f1, len(groups))
+    return {f"hazard_{prefix}macro_f1": model_f1(everything),
+            f"tfidf_{prefix}macro_f1": base_f1(everything),
+            f"hazard_{prefix}gap_points": 100 * (model_f1(everything) - base_f1(everything)),
+            f"hazard_{prefix}gap_low_points": 100 * gap["low"],
+            f"hazard_{prefix}gap_high_points": 100 * gap["high"]}
+
+
+def hazard_metrics(documents: list[dict], hazard_dir: Path,
+                   test_pairs: list[dict] | None = None) -> dict:
+    """Hazard classifier vs TF-IDF + LR (macro-F1, gap, bootstrap interval) on the test alerts'
+    English texts and, with test_pairs, on their EN/NL/FR listing views (#199)."""
     train = [d for d in documents if d["split"] == "train"]
     test = [d for d in documents if d["split"] == "test"]
-    model_probs, config = hazard_probs(hazard_dir, [d["text"] for d in test])
+    by_id = {d["alert_id"]: d for d in test}
+    views = [p for p in test_pairs or [] if p.get("alert_id") in by_id]
+    texts = [d["text"] for d in test] + [p["query"] for p in views]
+    model_probs, config = hazard_probs(hazard_dir, texts)
     labels, label_map = config["labels"], config["label_map"]
     y_test = [encode_labels(d["risk_types"], labels, label_map) for d in test]
 
@@ -280,25 +307,33 @@ def hazard_metrics(documents: list[dict], hazard_dir: Path) -> dict:
     fit, val = shuffled[n_val:], shuffled[:n_val]
     y_fit = [encode_labels(d["risk_types"], labels, label_map) for d in fit]
     y_val = [encode_labels(d["risk_types"], labels, label_map) for d in val]
-    both = bl.tfidf_lr([d["text"] for d in fit], y_fit, [d["text"] for d in val + test])
-    base_val, base_test = both[:len(val)], both[len(val):]
+    both = bl.tfidf_lr([d["text"] for d in fit], y_fit, [d["text"] for d in val] + texts)
+    base_val, base_rest = both[:len(val)], both[len(val):]
     base_thresholds = m.tune_thresholds(base_val, y_val)
     model_thresholds = [config["thresholds"][label] for label in labels]
 
-    def model_f1(idx):
-        return m.macro_f1([model_probs[i] for i in idx], [y_test[i] for i in idx],
-                          model_thresholds)
-
-    def base_f1(idx):
-        return m.macro_f1([base_test[i] for i in idx], [y_test[i] for i in idx],
-                          base_thresholds)
-
-    everything = list(range(len(test)))
-    gap = m.bootstrap_gap(model_f1, base_f1, len(test))
-    return {"hazard_macro_f1": model_f1(everything), "tfidf_macro_f1": base_f1(everything),
-            "hazard_gap_points": 100 * (model_f1(everything) - base_f1(everything)),
-            "hazard_gap_low_points": 100 * gap["low"], "hazard_gap_high_points": 100 * gap["high"],
-            "hazard_test_alerts": len(test)}
+    n = len(test)
+    report = grouped_gap((model_probs[:n], model_thresholds), (base_rest[:n], base_thresholds),
+                         y_test, [[i] for i in range(n)], "")
+    report["hazard_test_alerts"] = n
+    if not views:
+        return report
+    y_views = [encode_labels(by_id[p["alert_id"]]["risk_types"], labels, label_map)
+               for p in views]
+    model_views = (model_probs[n:], model_thresholds)
+    base_views = (base_rest[n:], base_thresholds)
+    for lang in (None, "en", "nl", "fr"):
+        groups = {}
+        for i, p in enumerate(views):
+            if lang in (None, p.get("lang")):
+                groups.setdefault(p["alert_id"], []).append(i)
+        if not groups:
+            continue
+        prefix = "views_" if lang is None else f"views_{lang}_"
+        report.update(grouped_gap(model_views, base_views, y_views, list(groups.values()),
+                                  prefix))
+        report[f"hazard_{prefix}count"] = sum(len(g) for g in groups.values())
+    return report
 
 
 def feedback_metrics(decisions: list[dict]) -> dict:
@@ -348,7 +383,8 @@ def main() -> None:
     report.update(retrieval_metrics(to_rows(test_pairs, bl.bm25_rank(queries, documents)), "bm25"))
     codes = [[(a, 1.0) for a in found] for found in bl.code_match(queries, alerts)]
     report.update(retrieval_metrics(to_rows(test_pairs, codes), "code"))
-    report.update(hazard_metrics(documents, Path(args.hazard)))
+    positives = [p for p in test_pairs if p.get("label") == 1]  # views of test alerts
+    report.update(hazard_metrics(documents, Path(args.hazard), positives))
     if args.handwritten:  # #35: BelBazaar-style listings written from test alerts
         listings = handwritten_queries(Path(args.handwritten))
         texts = [x["query"] for x in listings]
