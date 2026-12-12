@@ -19,7 +19,7 @@ from pathlib import Path
 MODEL_NAME = "searchashouses-bundle"
 PARTS = ("matcher", "index", "hazard")  # sub-folders of the bundle (the re-ranker comes later)
 HEADLINE = ("matcher_recall_at_10", "matcher_precision", "matcher_false_flags_per_1000",
-            "hazard_macro_f1", "tfidf_macro_f1")
+            "hazard_macro_f1", "tfidf_macro_f1", "hazard_views_gap_points")
 
 
 def build_tags(data_versions: dict, git_commit: str, deploy: dict, metrics: dict) -> dict:
