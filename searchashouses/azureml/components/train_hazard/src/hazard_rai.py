@@ -169,10 +169,10 @@ def save_mlflow_model(model: "HazardLabelModel", output: Path) -> None:
     with any cloudpickle version. The model must be made from the imported module, not from
     __main__ (a class of __main__ would be pickled by value; main() takes care of that).
     """
-    import mlflow.sklearn
-
     if type(model).__module__ != "hazard_rai":
         raise TypeError("make the model with hazard_rai.HazardLabelModel, not from __main__")
+    import mlflow.sklearn
+
     mlflow.sklearn.save_model(model, str(output), conda_env=CONDA_ENV,
                               code_paths=[str(Path(__file__).with_name("hazard_rai.py")),
                                           str(Path(__file__).with_name("hazard_labels.py"))],
