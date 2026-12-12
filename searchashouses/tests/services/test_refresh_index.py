@@ -75,6 +75,9 @@ def test_only_new_alerts_are_added_with_the_pipeline_text_and_details(index_dir)
     assert doll["alert_id"] == "SR/3/26" and doll["danger"] == "Doll is dangerous."
     assert doll["model"] is None  # cleaned like validate_alerts: "Unknown" -> None
     assert references[3]["risk_types"] == ["Chemical"]  # one spelling over the whole snapshot
+    texts, _ = rf.new_alerts(OLD + NEW, {"SR/1/26", "SR/2/26"})
+    assert [r["text"] for r in references[2:]] == texts  # the re-ranker reads this text (#70)
+    assert references[2]["barcodes"] == []
 
     texts, _ = rf.new_alerts(NEW, set())
     assert "made in China" not in texts[0]  # origin removed like build_pairs

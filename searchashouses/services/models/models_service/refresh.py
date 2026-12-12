@@ -80,10 +80,13 @@ def new_alerts(raw_alerts: list[dict], known_ids: set[str]) -> tuple[list[str], 
     countries = {a["country_of_origin"] for a in cleaned if a.get("country_of_origin")}
     pattern = origin_pattern(countries)
     fresh = [a for a in cleaned if a["alert_id"] not in known_ids]
+    texts = [alert_text(a, pattern) for a in fresh]
+    # The text goes into the reference too (#70): the re-ranker reads it next to the listing.
     documents = [{"alert_id": a["alert_id"], "category": a.get("category"),
                   "risk_types": a.get("risk_types") or [],
-                  "publication_date": a.get("publication_date")} for a in fresh]
-    return [alert_text(a, pattern) for a in fresh], make_references(documents, fresh)
+                  "publication_date": a.get("publication_date"), "text": text}
+                 for a, text in zip(fresh, texts)]
+    return texts, make_references(documents, fresh)
 
 
 def write_by_rename(path: Path, write) -> None:

@@ -2,7 +2,7 @@ $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 # The training pipeline (#30): raw alerts -> registered searchashouses-bundle.
 #   validate_alerts -> translate_nl_fr (parallel job, #36/#37) -> build_pairs
 #   -> train_hazard (sweep, #71) + train_matcher -> build_index -> train_reranker (#69) + evaluate
-#   -> register_bundle
+#   -> register_bundle (with the re-ranker in reranker/, served by the models service, #70)
 # Components come from this repo (not from registered versions), so the code that runs is the
 # code of the commit passed as git_commit. Unchanged steps are reused by Azure ML.
 # Run from searchashouses/ (train.yml does this in #32):
@@ -151,6 +151,7 @@ jobs:
       matcher: ${{parent.jobs.matcher.outputs.model}}
       index: ${{parent.jobs.index.outputs.index}}
       hazard: ${{parent.jobs.hazard.outputs.model}}
+      reranker: ${{parent.jobs.reranker.outputs.model}}  # #70: served by the models service
       report: ${{parent.jobs.evaluate.outputs.report}}
       git_commit: ${{parent.inputs.git_commit}}
       alerts_version: ${{parent.inputs.alerts_version}}

@@ -5,7 +5,7 @@ The API that BelBazaar calls (#46), FastAPI on port 8000. It calls the models se
 ## Endpoints
 | Endpoint | What |
 |---|---|
-| `POST /screen` | One listing -> `verdict` (`possible_match` / `no_match`), `top_score`, `verdict_threshold`, top 5 `candidates`, predicted `hazards`, `note` + `note_source`, `guardrails`, `bundle_version`, `latency_ms` |
+| `POST /screen` | One listing -> `verdict` (`possible_match` / `no_match`), `top_score`, `verdict_threshold`, top 5 `candidates` (each with `score` = cosine and `rerank_score`, #70), predicted `hazards`, `note` + `note_source`, `guardrails`, `bundle_version`, `versions` (`bundle`, `reranker`), `latency_ms` |
 | `POST /feedback` | the officer's decision on a screening -> `201 {decision_id, screening_id}`; 404 for an unknown screening, 503 without a database (#56) |
 | `GET /health` | `status` (`ok`, or `degraded` when the models service is down) and the state of both services |
 | `GET /model-info` | bundle version and all bundle tags (git commit, data versions, threshold, metrics) from the models service |
@@ -17,6 +17,7 @@ Request body of `/screen` (`data/samples/listing_nl.json`): `listing_id`, `title
 1. Listing text = title + brand + description, with "made in <country>" phrases removed (`gateway/origin.py`, the same rules as build_pairs, because the matcher was trained without them).
 2. The models service: `/candidates` (top 10), `/hazards` and `/model-info`, called at the same time.
 3. Verdict: `possible_match` when the best alert's similarity >= the bundle's `verdict_threshold` (bundle 2: 0.6324), else `no_match`. It is never a decision about the product: a compliance officer reviews every possible match.
+   - Re-ranker (#70): when the bundle has one, the models service returns the alerts in re-ranked order (`rerank_score`), and `versions.reranker` names it (`null` otherwise). The verdict still uses the best **cosine** of the search (`top_score` from `/candidates`), because evaluate calibrated the threshold on the cosine and the re-ranker score has another scale. The re-ranker only decides which alerts come first (and so which ones the note cites).
 4. Only for a possible match (and `include_note: true`): llm-guard `/review` writes the note (10 s timeout). If llm-guard is slow or down, the screening still answers with `note_source: unavailable`. No match -> no LLM call.
 
 Env: `MODELS_URL` (default `http://models:8001`), `LLM_GUARD_URL` (default `http://llm-guard:8002`).

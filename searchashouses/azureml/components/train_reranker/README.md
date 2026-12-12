@@ -13,7 +13,7 @@ Logged (MLflow + `metrics.json`): recall@1/5/10 of the matcher order and of the 
 
 Files: `component.yml`, `src/` (`train_reranker.py`, `reranker_model.py`, `reranker_data.py`, `reranker_features.py`), `cluster_run.yml` (the re-ranker alone on the outputs of an earlier pipeline run). Unit test: `tests/components/test_train_reranker.py`.
 
-In the training pipeline the step runs after build_index. The models service does not use the re-ranker yet; its output is not in the bundle.
+In the training pipeline the step runs after build_index; its output goes into the bundle as `reranker/` (register_bundle, #70). The models service imports `reranker_model.py` and `reranker_features.py` from this folder (copied into its image), so a listing is scored in /candidates with exactly the code used here.
 
 Run (from `searchashouses/`): `az ml job create -f azureml/components/train_reranker/cluster_run.yml` (about 30 min on cpu-cluster, ~$0.10).
 

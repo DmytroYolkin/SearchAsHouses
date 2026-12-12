@@ -26,7 +26,9 @@ function showVerdict(result) {
     ? `Possible match: top similarity ${top} >= threshold ${threshold}. Needs your review.`
     : `No match: top similarity ${top} < threshold ${threshold}.`;
   box.className = result.verdict;
-  box.append(element("div", `bundle ${result.bundle_version}, ${result.latency_ms} ms`, "muted"));
+  const reranker = result.versions && result.versions.reranker;
+  const order = reranker ? `, alerts ordered by the re-ranker ${reranker}` : "";
+  box.append(element("div", `bundle ${result.bundle_version}${order}, ${result.latency_ms} ms`, "muted"));
 }
 
 function showAlerts(result) {
@@ -44,7 +46,8 @@ function showAlerts(result) {
     item.append(element("span", alert.score.toFixed(3), "score"), element("strong", label));
     const product = [alert.product, alert.brand, alert.name, alert.model].filter(Boolean);
     item.append(element("div", product.length ? product.join(" | ") : "no product details"));
-    const facts = [alert.category, (alert.risk_types || []).join(", "), alert.publication_date];
+    const reranked = typeof alert.rerank_score === "number" ? `re-ranker ${alert.rerank_score.toFixed(2)}` : null;
+    const facts = [alert.category, (alert.risk_types || []).join(", "), alert.publication_date, reranked];
     item.append(element("div", facts.filter(Boolean).join(" | "), "muted"));
     if (typeof alert.url === "string" && alert.url.startsWith("https://")) {
       const link = element("a", "Open the alert on Safety Gate");

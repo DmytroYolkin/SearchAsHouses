@@ -54,9 +54,9 @@ spec:
             - {name: OMP_NUM_THREADS, value: "2"}
             - {name: MKL_NUM_THREADS, value: "2"}
             - {name: INDEX_PATH, value: /data/index} # the index on the volume (#51)
-          resources:
+          resources: # memory limit 3 Gi since #70: the re-ranker adds ~0.5-0.8 GB (470 MB weights)
             requests: {cpu: 500m, memory: 1536Mi}
-            limits: {cpu: "2", memory: 2560Mi}
+            limits: {cpu: "2", memory: 3Gi}
           volumeMounts:
             - {name: index, mountPath: /data}
       volumes:

@@ -42,7 +42,7 @@ def main() -> None:
         answer, seconds = screen(args.url, listing, include_note=not args.no_note)
         top = answer["candidates"][0] if answer["candidates"] else {"alert_id": "-", "score": 0}
         print(f"{listing['listing_id']:9s} {listing.get('language', '?'):4s} "
-              f"{answer['verdict']:15s} {top['alert_id']:14s} {top['score']:6.3f} "
+              f"{answer['verdict']:15s} {top['alert_id']:14s} {answer['top_score'] or 0:6.3f} "
               f"{answer['note_source']:13s} {seconds:6.2f}s")
         if answer["note"]:
             print(f"          note: {answer['note']['summary']}")

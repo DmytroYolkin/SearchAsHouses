@@ -11,8 +11,11 @@ approximate index would save nothing.
 
 Output folder: alerts.faiss (the index) and alerts.jsonl (row i of the index -> alert reference:
 alert_id, category, risk_types, publication_date + the details product, brand, name, model,
-danger and url), plus index_config.json. The models service returns a reference as it is, so the
+danger and url), plus index_config.json. The models service returns a reference (#136), so the
 gateway can show the alert and llm-guard can quote its danger text without a second data source.
+Since #70 a reference also holds the alert text (the one that was embedded) and the barcodes:
+the re-ranker in the models service reads the listing next to that text and checks the barcode,
+brand and model, exactly as in train_reranker. The service keeps those two fields to itself.
 """
 
 import argparse
@@ -25,16 +28,20 @@ import numpy as np
 
 REFERENCE_FIELDS = ("alert_id", "category", "risk_types", "publication_date")
 DETAIL_FIELDS = ("product", "brand", "name", "model", "danger", "url")  # from the alerts (#136)
+RERANK_FIELDS = ("text", "barcodes")  # for the re-ranker in the models service (#70)
 
 
 def make_references(documents: list[dict], alerts: list[dict]) -> list[dict]:
     """One reference per document (same order as the index rows) with the alert details.
 
     An alert missing from `alerts` keeps the reference fields; its details are None.
+    text = the document text (what the matcher embedded); barcodes = the validated barcode list.
     """
     details = {a["alert_id"]: a for a in alerts}
     return [{**{f: d.get(f) for f in REFERENCE_FIELDS},
-             **{f: details.get(d["alert_id"], {}).get(f) for f in DETAIL_FIELDS}}
+             **{f: details.get(d["alert_id"], {}).get(f) for f in DETAIL_FIELDS},
+             "text": d.get("text"),
+             "barcodes": details.get(d["alert_id"], {}).get("barcodes") or []}
             for d in documents]
 
 

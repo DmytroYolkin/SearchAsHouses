@@ -49,11 +49,13 @@ def sample_listings() -> list[tuple[str, dict]]:
 def make_case(name: str, sample: dict, models_url: str, threshold: float) -> dict:
     listing = ListingIn(**{**sample, "include_note": True})
     text = listing_text(listing)  # as the gateway sends it (origin phrases removed)
-    found = call(f"{models_url}/candidates", {"text": text, "k": MAX_CITED})["candidates"]
+    answer = call(f"{models_url}/candidates", {"text": text, "k": MAX_CITED})
+    found = answer["candidates"]  # re-ranked order when the bundle has a re-ranker (#70)
+    top = answer.get("top_score") or max(c["score"] for c in found)  # best cosine, as the gateway
     hazards = call(f"{models_url}/hazards", {"text": text})["hazards"]
     return {"case": name, "listing": f"{listing.title}. {listing.description}",
-            "top_score": round(found[0]["score"], 3),
-            "possible_match": found[0]["score"] >= threshold, "hazards": hazards,
+            "top_score": round(top, 3),
+            "possible_match": top >= threshold, "hazards": hazards,
             "alerts": [{k: c[k] for k in ALERT_FIELDS if k in c} for c in found]}
 
 
