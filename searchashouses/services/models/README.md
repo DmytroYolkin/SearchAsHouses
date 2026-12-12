@@ -43,6 +43,7 @@ docker run --rm -p 8001:8001 searchashouses-models:2
 curl localhost:8001/health      # {"status":"ok","bundle_version":"2",...}
 ```
 - `fetch_bundle.py`: `ml_client.models.download`, then copies the folder that holds `bundle.json` to `bundle/` and writes `BUNDLE_VERSION.txt`.
+- `publish_hf.py` (#75): copies the bundle's matcher (a SentenceTransformer folder) to the git-ignored `hf_matcher/`, writes the model card (README.md: intended use and limits, training, test metrics from the bundle's metrics.json, Safety Gate credit and ABO CC BY 4.0) and uploads it to `<hf-user>/searchashouses-matcher` with `HF_TOKEN` from `.env` (`--dry-run` writes the folder only). Run from `searchashouses/` after `fetch_bundle.py`.
 - The image runs as the non-root user `app`, works offline (`HF_HUB_OFFLINE`), and reads `BUNDLE_VERSION` from the bundle at start.
 - Start-up about 16 s; about 970 MB of memory.
 
