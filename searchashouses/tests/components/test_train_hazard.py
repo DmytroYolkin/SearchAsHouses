@@ -130,3 +130,14 @@ def test_pipeline_sweeps_train_hazard_within_the_quota():
     assert 'log_metric("val_macro_f1"' in source  # early termination needs it per epoch
     for step in ("evaluate", "register"):  # the best trial's model goes on
         assert pipeline["jobs"][step]["inputs"]["hazard"] == "${{parent.jobs.hazard.outputs.model}}"
+
+
+def test_sweep_sampling_algorithm_is_sent_as_a_plain_name():
+    """#205: in a pipeline the sweep node's sampling algorithm must reach Azure ML as a plain
+    name ("random"); the dict form with a seed was refused ("Algorithm  is not supported")."""
+    pytest.importorskip("azure.ai.ml")
+    from azure.ai.ml import load_job
+
+    pipeline = load_job(PROJECT / "azureml" / "pipelines" / "train_pipeline.yml")
+    rest = pipeline.jobs["hazard"]._to_rest_object()
+    assert rest["sampling_algorithm"] in ("random", "grid", "bayesian")

@@ -15,7 +15,7 @@ Pipeline jobs that chain the components: `train_pipeline.yml` (#30) and `rai_pip
   | `git_commit` | default `unknown`, which register_bundle refuses, so a bundle is never registered without its commit |
   | `matcher_max_pairs` | 0 = all pairs; a small number for a quick test |
 
-- **Hazard sweep (#71):** the `hazard` step is a sweep job over train_hazard: epochs {3, 4, 5}, trainable layers {2, 4, 6}, lr {5e-5, 1e-4, 2e-4}, random sampling (seed 42), 4 trials, one at a time (quota: one D4s_v3 node), ranked on validation macro-F1 (logged per epoch); bandit early termination after epoch 2 (slack 5%). evaluate and register_bundle get the best trial's model. Search space from #113: the model is level with TF-IDF on alert texts and more capacity did not help, so the sweep stays near the defaults.
+- **Hazard sweep (#71):** the `hazard` step is a sweep job over train_hazard: epochs {3, 4, 5}, trainable layers {2, 4, 6}, lr {5e-5, 1e-4, 2e-4}, random sampling (no seed: the seed form is refused in a pipeline, #205), 4 trials, one at a time (quota: one D4s_v3 node), ranked on validation macro-F1 (logged per epoch); bandit early termination after epoch 2 (slack 5%). evaluate and register_bundle get the best trial's model. Search space from #113: the model is level with TF-IDF on alert texts and more capacity did not help, so the sweep stays near the defaults.
 - **Timeouts:** hazard sweep 5 h (90 min per trial), matcher 3 h, the other steps 1 h; train.yml waits up to 6 h.
 
 ```bash
