@@ -14,7 +14,7 @@
 The bundle folder comes from the env var BUNDLE_PATH and its registry version from
 BUNDLE_VERSION (set in the Docker image, #39). INDEX_PATH (optional) points to the FAISS index
 on a PersistentVolume instead of <bundle>/index (#51). RERANK_CANDIDATES (optional, #70): how
-many FAISS candidates the re-ranker re-orders (default 20 as in training; 0 = re-ranker off).
+many FAISS candidates the re-ranker re-orders (at least k; default 10, see bundle.py; 0 = off).
 Run: uvicorn models_service.main:app --port 8001
 """
 
