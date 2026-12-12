@@ -11,7 +11,7 @@ $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 # Inputs default to the build_pairs outputs of good_tray_4gmz2csv1m (bundle 5; bundles 7-10
 # reused those steps) and hazard-rai:2 (bundle 7's classifier, risk type Chemical).
 # Run from searchashouses/:  az ml job create -f azureml/pipelines/rai_pipeline.yml
-# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), 5 steps one after another, about 45 min (~$0.15).
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), 5 steps one after another, about 1 h (~$0.20).
 type: pipeline
 display_name: hazard RAI dashboard
 experiment_name: hazard-rai
@@ -73,7 +73,7 @@ jobs:
     type: command
     component: azureml://registries/azureml/components/rai_tabular_erroranalysis/versions/0.22.0
     limits:
-      timeout: 3600
+      timeout: 7200  # also computes data balance over the text column (~13 min on the laptop)
     inputs:
       rai_insights_dashboard: ${{parent.jobs.constructor.outputs.rai_insights_dashboard}}
       max_depth: 3

@@ -40,7 +40,10 @@ TARGET = "target"  # 1 = the alert behind the text has the label's risk type
 FEATURES = ["text", "language", "view", "category", "origin", "words"]
 CATEGORICAL = ["text", "language", "view", "category", "origin"]  # strings must be categorical
 MIN_COHORT_ALERTS = 10  # categories / origin countries with fewer test alerts -> "Other" (#72)
-TRAIN_ROWS = 1000  # sample of training alerts: the dashboard needs a train table, not all 11,840
+# Training alerts in the train table. The dashboard only uses it for data balance, which
+# compares every pair of values of each categorical column over train + test: with the
+# text column that grows with the square of the number of texts (1,933 texts > 1 h, #74).
+TRAIN_ROWS = 50
 SEED = 42
 MODEL_FILES = ("hazard_config.json", "head.pt", "encoder/")
 MLTABLE = """paths:
