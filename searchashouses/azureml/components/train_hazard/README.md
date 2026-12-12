@@ -22,7 +22,7 @@ Trains the multilingual multi-label hazard classifier: it reads a product text a
 | `src/train_hazard.py` | Model, training loop, saving, MLflow logging (needs torch + transformers: environment `train-cpu`) |
 | `component.yml` | Azure ML component: input `documents`, settings `epochs`, `unfreeze_layers`, `lr`, `val_share`, `seed`; output `model` |
 | `cluster_run.yml` | Pipeline job for a cluster run: validate_alerts:1 -> build_pairs:1 -> train_hazard (4 h timeout) |
-| `src/hazard_rai.py` | One risk type of the classifier as an MLflow sklearn-flavour model + the RAI train/test tables (#73) |
+| `src/hazard_rai.py` | One risk type of the classifier as an MLflow sklearn-flavour model + the RAI train/test tables (#73) + our own scorecard (`scorecard` command, #74, see `azureml/pipelines/README.md`) |
 | `rai_check.yml` | Pipeline job: RAI tables -> the registry's RAI constructor on the registered `hazard-rai` model (#73) |
 
 ## Output folder

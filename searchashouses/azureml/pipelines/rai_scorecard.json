@@ -1,22 +1,15 @@
 {
-  "Model": {
-    "ModelName": "Hazard classifier - risk type Chemical",
-    "ModelType": "Classification",
-    "ModelSummary": "SearchAsHouses hazard classifier (multilingual MiniLM + linear head, searchashouses-bundle 7), shown for one risk type: does the listing text point to a chemical risk? Test texts are the EN, NL and FR listing views of the 295 Safety Gate alerts of the last 30 days. The model only helps a compliance officer; it never decides that a product is dangerous."
-  },
-  "Metrics": {
-    "accuracy_score": {"threshold": ">=0.7"},
-    "recall_score": {"threshold": ">=0.6"},
-    "precision_score": {"threshold": ">=0.7"},
-    "f1_score": {}
-  },
-  "DataExplorer": {
-    "features": ["language", "view", "category", "origin"]
-  },
-  "Fairness": {
-    "metric": ["recall_score", "precision_score"],
-    "sensitive_features": ["language", "origin"],
-    "fairness_evaluation_kind": "difference"
-  },
-  "Cohorts": ["English", "Dutch", "French", "Titles", "Descriptions", "Clothing and textiles"]
+  "model": "Hazard classifier - risk type Chemical",
+  "summary": "SearchAsHouses hazard classifier (multilingual MiniLM + linear head, searchashouses-bundle 7), shown for one risk type: does the listing text point to a chemical risk? Test texts are the EN, NL and FR listing views of the 295 Safety Gate alerts of the last 30 days; the label's own threshold (0.55) decides. The model only helps a compliance officer; it never decides that a product is dangerous.",
+  "targets": {"accuracy": ">=0.7", "precision": ">=0.7", "recall": ">=0.6"},
+  "features": ["language", "view", "category", "origin"],
+  "fairness": {"metrics": ["recall", "precision"], "features": ["language", "origin"], "min_rows": 30, "min_positives": 10},
+  "cohorts": [
+    ["English", "language", "en"],
+    ["Dutch", "language", "nl"],
+    ["French", "language", "fr"],
+    ["Titles", "view", "title"],
+    ["Descriptions", "view", "description"],
+    ["Clothing and textiles", "category", "Clothing, textiles and fashion items"]
+  ]
 }

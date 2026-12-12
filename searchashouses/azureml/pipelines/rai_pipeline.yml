@@ -6,12 +6,13 @@ $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 #   -> constructor (loads the registered MLflow model hazard-rai, scores the 933 test texts)
 #   -> error analysis (tree + heatmap over language and category)
 #   -> gather (one dashboard, shown in studio under the model and the job)
-#   -> scorecard (PDF: metrics + targets from rai_scorecard.json, gaps over language and origin,
-#      cohorts.json from rai_data)
+#   rai_data -> scorecard (our own step, hazard_rai.py scorecard: metrics against the targets of
+#      rai_scorecard.json, metrics per group, largest gaps over language and origin, cohorts;
+#      the registry's score card component cannot load this model, see the README)
 # Inputs default to the build_pairs outputs of good_tray_4gmz2csv1m (bundle 5; bundles 7-10
 # reused those steps) and hazard-rai:2 (bundle 7's classifier, risk type Chemical).
 # Run from searchashouses/:  az ml job create -f azureml/pipelines/rai_pipeline.yml
-# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), 5 steps one after another, about 1 h (~$0.20).
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), 5 steps, about 1 h (~$0.20).
 type: pipeline
 display_name: hazard RAI dashboard
 experiment_name: hazard-rai
@@ -40,7 +41,6 @@ jobs:
     command: >-
       python hazard_rai.py data --documents ${{inputs.documents}} --test ${{inputs.test}}
       --label ${{inputs.label}} --train-table ${{outputs.train}} --test-table ${{outputs.test_table}}
-      --cohorts ${{outputs.cohorts}}
     inputs:
       documents: ${{parent.inputs.documents}}
       test: ${{parent.inputs.test}}
@@ -50,8 +50,6 @@ jobs:
         type: mltable
       test_table:
         type: mltable
-      cohorts:
-        type: uri_file  # cohorts.json for the scorecard (category positions of this test table)
 
   constructor:
     type: command
@@ -90,13 +88,19 @@ jobs:
 
   scorecard:
     type: command
-    component: azureml://registries/azureml/components/rai_tabular_score_card/versions/0.22.0
+    code: ../components/train_hazard/src
+    environment: azureml:train-cpu:1
+    command: >-
+      python hazard_rai.py scorecard --model ${{inputs.model}} --test-table ${{inputs.test_table}}
+      --config ${{inputs.config}} --output ${{outputs.scorecard}}
     limits:
       timeout: 3600
     inputs:
-      dashboard: ${{parent.jobs.gather.outputs.dashboard}}
-      pdf_generation_config:
+      model: ${{parent.inputs.model}}
+      test_table: ${{parent.jobs.rai_data.outputs.test_table}}
+      config:
         type: uri_file
         path: ./rai_scorecard.json
-        mode: download
-      predefined_cohorts_json: ${{parent.jobs.rai_data.outputs.cohorts}}
+    outputs:
+      scorecard:
+        type: uri_folder  # scorecard.md + scorecard.json; the numbers also go to MLflow

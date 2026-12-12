@@ -27,18 +27,18 @@ Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), a full run about 1.5 h (~$0.30), 
 ## rai_pipeline.yml (#74)
 Responsible AI dashboard + scorecard for the hazard classifier, one risk type at a time (default `Chemical`). Built from the `azureml` registry's tabular RAI components 0.22.0: the text component was removed in August 2025, so the classifier is wrapped as a binary sklearn-flavour MLflow model (`hazard-rai`, see `components/train_hazard/README.md`, #73).
 
-`rai_data -> constructor -> error_analysis -> gather -> scorecard`
+`rai_data -> constructor -> error_analysis -> gather` (the dashboard) and `rai_data -> scorecard` (our own scorecard)
 
 | Step | What |
 |---|---|
-| `rai_data` | `hazard_rai.py data` (environment train-cpu): train table (50 training alerts: see below), test table (933 EN/NL/FR listing views of the 295 test alerts), `cohorts.json` for the scorecard |
+| `rai_data` | `hazard_rai.py data` (environment train-cpu): train table (50 training alerts: see below), test table (933 EN/NL/FR listing views of the 295 test alerts) |
 | `constructor` | `rai_tabular_insight_constructor`: loads `hazard-rai` (installs CPU torch + transformers from its conda.yaml), scores the test table; string columns declared categorical |
 | `error_analysis` | `rai_tabular_erroranalysis`: error tree (depth 3) over language, view, category, origin and words; heatmap over language x category |
 | `gather` | `rai_tabular_insight_gather`: one dashboard, linked to the model `hazard-rai` (studio: Models -> hazard-rai -> Responsible AI) |
-| `scorecard` | `rai_tabular_score_card`: PDF with accuracy/recall/precision/F1 and their targets (`rai_scorecard.json`), data explorer, recall and precision gaps over language and origin, predefined cohorts (English, Dutch, French, Titles, Descriptions, Clothing and textiles) |
+| `scorecard` | `hazard_rai.py scorecard` (environment train-cpu, our own step): loads `hazard-rai`, predicts the test table and writes `scorecard.md` + `scorecard.json` (accuracy/precision/recall against the targets of `rai_scorecard.json`, metrics per language, view, category and origin, the largest recall and precision gap over language and origin, cohorts English, Dutch, French, Titles, Descriptions, Clothing and textiles); the numbers also go to MLflow (`scorecard_*`, `cohort_*`, `gap_*`) |
 
 - **Not used:** the explanation component (with the text as one categorical column, a feature importance would only say "text"); counterfactual and causal (text inputs cannot be changed feature by feature).
-- **Cohort filters:** an `includes` filter names a category by its position in the sorted values of the test table (erroranalysis encodes columns with sklearn's OrdinalEncoder), so `rai_data` writes `cohorts.json` from the same table instead of a fixed file.
+- **Own scorecard instead of `rai_tabular_score_card`:** the registry's score card reloads the saved dashboard with plain pickle in its own environment, without the model's conda.yaml, so it cannot import `hazard_rai` or torch (`ModuleNotFoundError: No module named 'hazard_rai'` in `sharp_hamster_647h61klbp`; the other RAI steps load the model through MLflow and install its packages). Our step gives the same content as Markdown + MLflow metrics, no PDF. Fairness gaps only compare groups with >= 30 rows and >= 10 positives (a group without the label has recall 0 by definition).
 - **Small train table:** the error analysis component calls `compute()` on the whole dashboard, which also runs the data balance manager the constructor adds for every categorical column. Data balance compares every pair of values per column over train + test, so the `text` column grows with the square of the number of texts: with 1,000 train rows (1,933 texts) error analysis ran over 1 h and was cancelled (`purple_music_y6nzhpf61z`). The train table is used for nothing else here (no explanation step), so it has 50 rows.
 - **Inputs:** `documents` and `test` = build_pairs outputs of `good_tray_4gmz2csv1m` (bundle 5; bundles 7-10 reused them) by path, `model` / `model_info` = `hazard-rai:2`, `label`.
 
