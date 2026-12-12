@@ -15,14 +15,15 @@ Pipeline jobs that chain the components: `train_pipeline.yml` (#30) and `rai_pip
   | `git_commit` | default `unknown`, which register_bundle refuses, so a bundle is never registered without its commit |
   | `matcher_max_pairs` | 0 = all pairs; a small number for a quick test |
 
-- **Timeouts:** hazard 4 h, matcher 3 h, the other steps 1 h.
+- **Hazard sweep (#71):** the `hazard` step is a sweep job over train_hazard: epochs {3, 4, 5}, trainable layers {2, 4, 6}, lr {5e-5, 1e-4, 2e-4}, random sampling (seed 42), 4 trials, one at a time (quota: one D4s_v3 node), ranked on validation macro-F1 (logged per epoch); bandit early termination after epoch 2 (slack 5%). evaluate and register_bundle get the best trial's model. Search space from #113: the model is level with TF-IDF on alert texts and more capacity did not help, so the sweep stays near the defaults.
+- **Timeouts:** hazard sweep 5 h (90 min per trial), matcher 3 h, the other steps 1 h; train.yml waits up to 6 h.
 
 ```bash
 az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit=$(git rev-parse HEAD)
 # a new data version:
 az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit=$(git rev-parse HEAD) inputs.alerts.path=azureml:safetygate_alerts:2 inputs.alerts_version=2
 ```
-Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), a full run about 1.5 h (~$0.30), less with reuse. Run `python azureml/setup/check_idle.py` afterwards.
+Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), a full run about 3 h without the sweep (~$0.60), less with reuse; the hazard sweep adds 4 trials of ~25-45 min (~2-3 h, ~$0.45-0.60). Run `python azureml/setup/check_idle.py` afterwards.
 
 ## rai_pipeline.yml (#74)
 Responsible AI dashboard + scorecard for the hazard classifier, one risk type at a time (default `Chemical`). Built from the `azureml` registry's tabular RAI components 0.22.0: the text component was removed in August 2025, so the classifier is wrapped as a binary sklearn-flavour MLflow model (`hazard-rai`, see `components/train_hazard/README.md`, #73).
