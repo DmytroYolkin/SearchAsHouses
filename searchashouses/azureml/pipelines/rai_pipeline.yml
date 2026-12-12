@@ -1,0 +1,106 @@
+$schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
+# Responsible AI dashboard for the hazard classifier (#74), built from the azureml registry's
+# tabular RAI components (the text component was removed in August 2025, see
+# components/train_hazard/README.md, #73):
+#   rai_data (hazard_rai.py data: train/test tables from the build_pairs outputs)
+#   -> constructor (loads the registered MLflow model hazard-rai, scores the 933 test texts)
+#   -> error analysis (tree + heatmap over language and category)
+#   -> gather (one dashboard, shown in studio under the model and the job)
+#   rai_data -> scorecard (our own step, hazard_rai.py scorecard: metrics against the targets of
+#      rai_scorecard.json, metrics per group, largest gaps over language and origin, cohorts;
+#      the registry's score card component cannot load this model, see the README)
+# Inputs default to the build_pairs outputs of good_tray_4gmz2csv1m (bundle 5; bundles 7-10
+# reused those steps) and hazard-rai:2 (bundle 7's classifier, risk type Chemical).
+# Run from searchashouses/:  az ml job create -f azureml/pipelines/rai_pipeline.yml
+# Cost: cpu-cluster (Standard_D4s_v3, $0.204/h), 5 steps, about 1 h (~$0.20).
+type: pipeline
+display_name: hazard RAI dashboard
+experiment_name: hazard-rai
+description: Responsible AI dashboard + scorecard for the hazard classifier (risk type Chemical).
+settings:
+  default_compute: azureml:cpu-cluster
+
+inputs:
+  documents:
+    type: uri_folder
+    path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/documents/
+  test:
+    type: uri_folder
+    path: azureml://datastores/workspaceblobstore/paths/azureml/325d7bee-ba3e-49fc-925c-43ad4d6698bc/test/
+  label: Chemical
+  model:
+    type: mlflow_model
+    path: azureml:hazard-rai:2
+  model_info: hazard-rai:2
+
+jobs:
+  rai_data:
+    type: command
+    code: ../components/train_hazard/src
+    environment: azureml:train-cpu:1
+    command: >-
+      python hazard_rai.py data --documents ${{inputs.documents}} --test ${{inputs.test}}
+      --label ${{inputs.label}} --train-table ${{outputs.train}} --test-table ${{outputs.test_table}}
+    inputs:
+      documents: ${{parent.inputs.documents}}
+      test: ${{parent.inputs.test}}
+      label: ${{parent.inputs.label}}
+    outputs:
+      train:
+        type: mltable
+      test_table:
+        type: mltable
+
+  constructor:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_insight_constructor/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      title: Hazard classifier - Chemical
+      task_type: classification
+      model_input: ${{parent.inputs.model}}
+      model_info: ${{parent.inputs.model_info}}
+      train_dataset: ${{parent.jobs.rai_data.outputs.train}}
+      test_dataset: ${{parent.jobs.rai_data.outputs.test_table}}
+      target_column_name: target
+      categorical_column_names: '["text", "language", "view", "category", "origin"]'
+      use_model_dependency: true
+
+  error_analysis:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_erroranalysis/versions/0.22.0
+    limits:
+      timeout: 7200  # also computes data balance over the text column (~13 min on the laptop)
+    inputs:
+      rai_insights_dashboard: ${{parent.jobs.constructor.outputs.rai_insights_dashboard}}
+      max_depth: 3
+      filter_features: '["language", "category"]'
+
+  gather:
+    type: command
+    component: azureml://registries/azureml/components/rai_tabular_insight_gather/versions/0.22.0
+    limits:
+      timeout: 3600
+    inputs:
+      constructor: ${{parent.jobs.constructor.outputs.rai_insights_dashboard}}
+      insight_1: ${{parent.jobs.error_analysis.outputs.error_analysis}}
+
+  scorecard:
+    type: command
+    code: ../components/train_hazard/src
+    environment: azureml:train-cpu:1
+    command: >-
+      python hazard_rai.py scorecard --model ${{inputs.model}} --test-table ${{inputs.test_table}}
+      --config ${{inputs.config}} --output ${{outputs.scorecard}}
+    limits:
+      timeout: 3600
+    inputs:
+      model: ${{parent.inputs.model}}
+      test_table: ${{parent.jobs.rai_data.outputs.test_table}}
+      config:
+        type: uri_file
+        path: ./rai_scorecard.json
+    outputs:
+      scorecard:
+        type: uri_folder  # scorecard.md + scorecard.json; the numbers also go to MLflow

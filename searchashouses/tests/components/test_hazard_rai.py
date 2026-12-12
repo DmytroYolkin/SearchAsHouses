@@ -129,3 +129,41 @@ def test_a_model_class_from_main_is_refused(tmp_path):
 
     with pytest.raises(TypeError, match="__main__"):
         hr.save_mlflow_model(HazardLabelModel(model_files(), "Chemical"), tmp_path / "m")
+
+
+def test_binary_metrics_and_target_rules():
+    m = hr.binary_metrics([1, 1, 0, 0, 1], [1, 0, 1, 0, 1])  # tp 2, fn 1, fp 1, tn 1
+    assert (m["rows"], m["positives"]) == (5, 3)
+    assert m["accuracy"] == pytest.approx(0.6)
+    assert m["precision"] == pytest.approx(2 / 3) and m["recall"] == pytest.approx(2 / 3)
+    assert m["f1"] == pytest.approx(2 / 3)
+    assert hr.binary_metrics([0, 0], [0, 0])["precision"] == 0.0  # nothing predicted: 0, no crash
+    assert hr.meets(0.7, ">=0.7") and not hr.meets(0.69, ">=0.7") and hr.meets(0.1, "<=0.1")
+    with pytest.raises(ValueError):
+        hr.meets(0.5, ">0.4")
+
+
+def test_scorecard_targets_groups_fairness_and_cohorts():
+    rows = ([{"language": "en", "view": "title", hr.TARGET: 1}] * 30
+            + [{"language": "nl", "view": "title", hr.TARGET: 1}] * 30
+            + [{"language": "fr", "view": "description", hr.TARGET: 1}] * 5  # too small for gaps
+            + [{"language": "de", "view": "title", hr.TARGET: 0}] * 30)  # no positives
+    y_pred = [1] * 30 + [1] * 15 + [0] * 15 + [0] * 5 + [0] * 30  # en 1.0, nl 0.5, fr/de 0.0
+    config = {"model": "m", "summary": "s", "targets": {"recall": ">=0.6", "accuracy": ">=0.9"},
+              "features": ["language", "view"],
+              "fairness": {"metrics": ["recall"], "features": ["language"], "min_rows": 30,
+                           "min_positives": 10},
+              "cohorts": [["Dutch", "language", "nl"], ["Descriptions", "view", "description"]]}
+    card = hr.scorecard(rows, y_pred, config)
+    assert card["overall"]["recall"] == pytest.approx(45 / 65)
+    met = [(t["metric"], t["met"]) for t in card["targets"]]
+    assert met == [("recall", True), ("accuracy", False)]
+    assert card["groups"]["language"]["fr"]["rows"] == 5
+    # fr (5 rows) and de (no positives) are left out of the gaps
+    assert card["fairness"] == [{"feature": "language", "metric": "recall", "best": "en",
+                                 "worst": "nl", "difference": pytest.approx(0.5)}]
+    assert card["cohorts"]["Dutch"]["recall"] == pytest.approx(0.5)
+    assert card["cohorts"]["Descriptions"]["rows"] == 5
+    page = hr.scorecard_markdown(card)
+    assert "| recall | 0.692 | >=0.6 | yes |" in page and "| accuracy |" in page
+    assert "| language | recall | en | nl | 0.500 |" in page

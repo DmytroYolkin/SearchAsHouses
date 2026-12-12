@@ -22,7 +22,7 @@ Trains the multilingual multi-label hazard classifier: it reads a product text a
 | `src/train_hazard.py` | Model, training loop, saving, MLflow logging (needs torch + transformers: environment `train-cpu`) |
 | `component.yml` | Azure ML component: input `documents`, settings `epochs`, `unfreeze_layers`, `lr`, `val_share`, `seed`; output `model` |
 | `cluster_run.yml` | Pipeline job for a cluster run: validate_alerts:1 -> build_pairs:1 -> train_hazard (4 h timeout) |
-| `src/hazard_rai.py` | One risk type of the classifier as an MLflow sklearn-flavour model + the RAI train/test tables (#73) |
+| `src/hazard_rai.py` | One risk type of the classifier as an MLflow sklearn-flavour model + the RAI train/test tables (#73) + our own scorecard (`scorecard` command, #74, see `azureml/pipelines/README.md`) |
 | `rai_check.yml` | Pipeline job: RAI tables -> the registry's RAI constructor on the registered `hazard-rai` model (#73) |
 
 ## Output folder
@@ -56,7 +56,7 @@ The Azure ML RAI dashboard (#74) needs the classifier in a form its components c
   - the model files (encoder, head, config) are inside the pickled object as bytes, so the MLflow folder is self-contained (~490 MB); they are loaded with torch on the first prediction, and predictions are cached per text
   - saved with plain `pickle`, the class taken from the module `hazard_rai` (shipped in the model's `code/` folder): a first try from the script itself pickled the class of `__main__` by value with cloudpickle, and another cloudpickle version could not read it (`Can't get attribute '_class_setstate'`)
   - the MLflow `conda.yaml` lists only what the RAI environment lacks: CPU torch 2.14.1 (extra index download.pytorch.org/whl/cpu) and transformers 5.20.2; the components install it with `use_model_dependency: true`. These are older than train-cpu's (2.15.0 / 5.24.1) because the registry's `responsibleai-tabular` environment runs **Python 3.10** (its spec on GitHub says 3.11), and the newer versions need 3.11 (the first Azure run failed with `No matching distribution found for torch==2.15.0+cpu`). Checked locally: same predictions with both version pairs
-- **Tables** (`hazard_rai.py data`): test = every listing view of the test alerts (EN, NL, FR title and description, 933 rows: the texts the models service gets); train = 1,000 random training alerts (English alert text, view `alert`); `target` = 1 when the alert's risk types map to the label (same map as train_hazard). Category and origin country with fewer than 10 test alerts become `Other` / `other`; no country = `unknown`.
+- **Tables** (`hazard_rai.py data`): test = every listing view of the test alerts (EN, NL, FR title and description, 933 rows: the texts the models service gets); train = 50 random training alerts (English alert text, view `alert`; the dashboard only uses the train table for data balance, which compares every pair of text values, so 1,000 rows made error analysis run over 1 h, #74); `target` = 1 when the alert's risk types map to the label (same map as train_hazard). Category and origin country with fewer than 10 test alerts become `Other` / `other`; no country = `unknown`.
 
 Save and register (free: storage only), from `searchashouses/`, with mlflow, torch and transformers installed:
 ```bash

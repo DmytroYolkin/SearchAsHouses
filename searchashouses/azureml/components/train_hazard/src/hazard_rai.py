@@ -22,7 +22,9 @@ Commands (run from searchashouses/):
   python azureml/components/train_hazard/src/hazard_rai.py model --hazard <bundle>/hazard \
       --label Chemical --output <folder>          # MLflow model folder, then az ml model create
   python azureml/components/train_hazard/src/hazard_rai.py data --documents <build_pairs docs> \
-      --test <build_pairs test> --label Chemical --train <folder> --test-table <folder>
+      --test <build_pairs test> --label Chemical --train-table <folder> --test-table <folder>
+  python azureml/components/train_hazard/src/hazard_rai.py scorecard --model <MLflow folder> \
+      --test-table <folder> --config azureml/pipelines/rai_scorecard.json --output <folder>
 """
 
 import argparse
@@ -40,7 +42,10 @@ TARGET = "target"  # 1 = the alert behind the text has the label's risk type
 FEATURES = ["text", "language", "view", "category", "origin", "words"]
 CATEGORICAL = ["text", "language", "view", "category", "origin"]  # strings must be categorical
 MIN_COHORT_ALERTS = 10  # categories / origin countries with fewer test alerts -> "Other" (#72)
-TRAIN_ROWS = 1000  # sample of training alerts: the dashboard needs a train table, not all 11,840
+# Training alerts in the train table. The dashboard only uses it for data balance, which
+# compares every pair of values of each categorical column over train + test: with the
+# text column that grows with the square of the number of texts (1,933 texts > 1 h, #74).
+TRAIN_ROWS = 50
 SEED = 42
 MODEL_FILES = ("hazard_config.json", "head.pt", "encoder/")
 MLTABLE = """paths:
@@ -245,6 +250,112 @@ def rai_tables(documents: list[dict], test_pairs: list[dict], label: str = DEFAU
     return train, test
 
 
+# Scorecard (#74). The registry's rai_tabular_score_card reloads the saved dashboard with plain
+# pickle in its own environment, which has neither this module nor torch (the other RAI steps load
+# the model through MLflow and install its conda.yaml), so it fails with "No module named
+# 'hazard_rai'". This is our own scorecard with the same content: metrics against targets, the
+# metrics per group of the data explorer features, the largest gap between groups (fairness,
+# kind "difference") and predefined cohorts. Settings come from rai_scorecard.json.
+def binary_metrics(y_true: list[int], y_pred: list[int]) -> dict:
+    """Counts and accuracy/precision/recall/F1 of the positive class (0 when undefined)."""
+    tp = sum(1 for t, p in zip(y_true, y_pred) if t and p)
+    fp = sum(1 for t, p in zip(y_true, y_pred) if not t and p)
+    fn = sum(1 for t, p in zip(y_true, y_pred) if t and not p)
+    rows = len(y_true)
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    accuracy = sum(1 for t, p in zip(y_true, y_pred) if t == p) / rows if rows else 0.0
+    return {"rows": rows, "positives": tp + fn, "accuracy": accuracy, "precision": precision,
+            "recall": recall, "f1": f1}
+
+
+def meets(value: float, rule: str) -> bool:
+    """Target rules of rai_scorecard.json: '>=0.7' or '<=0.1'."""
+    if rule.startswith(">="):
+        return value >= float(rule[2:])
+    if rule.startswith("<="):
+        return value <= float(rule[2:])
+    raise ValueError(f"unknown target rule {rule!r} (use >= or <=)")
+
+
+def scorecard(rows: list[dict], y_pred: list[int], config: dict) -> dict:
+    """Everything the scorecard shows, from the test table rows and the model's predictions."""
+    def metrics_where(keep) -> dict:
+        pairs = [(r[TARGET], p) for r, p in zip(rows, y_pred) if keep(r)]
+        return binary_metrics([t for t, _ in pairs], [p for _, p in pairs])
+
+    overall = metrics_where(lambda r: True)
+    targets = [{"metric": m, "value": overall[m], "target": rule, "met": meets(overall[m], rule)}
+               for m, rule in config["targets"].items()]
+    groups = {f: {v: metrics_where(lambda r, f=f, v=v: r[f] == v)
+                  for v in sorted({r[f] for r in rows})} for f in config["features"]}
+    fairness = []
+    # Only groups with enough rows and positives: recall and precision of a group without the
+    # label are 0 by definition, not a sign of unfairness.
+    min_rows, min_positives = config["fairness"]["min_rows"], config["fairness"]["min_positives"]
+    for feature in config["fairness"]["features"]:
+        big = {v: m for v, m in groups[feature].items()
+               if m["rows"] >= min_rows and m["positives"] >= min_positives}
+        for metric in config["fairness"]["metrics"]:
+            if len(big) < 2:
+                continue
+            best = max(big, key=lambda v: big[v][metric])
+            worst = min(big, key=lambda v: big[v][metric])
+            fairness.append({"feature": feature, "metric": metric, "best": best,
+                             "worst": worst, "difference": big[best][metric] - big[worst][metric]})
+    cohorts = {name: metrics_where(lambda r, c=column, v=value: r[c] == v)
+               for name, column, value in config["cohorts"]}
+    return {"model": config["model"], "summary": config["summary"], "overall": overall,
+            "targets": targets, "groups": groups, "fairness": fairness, "cohorts": cohorts,
+            "fairness_min_rows": min_rows, "fairness_min_positives": min_positives}
+
+
+def scorecard_markdown(card: dict) -> str:
+    """The scorecard as a Markdown page (shown under the job's outputs in studio)."""
+    def row(name, m):
+        return (f"| {name} | {m['rows']} | {m['positives']} | {m['accuracy']:.3f} | "
+                f"{m['precision']:.3f} | {m['recall']:.3f} | {m['f1']:.3f} |")
+
+    head = ("| Group | Rows | Positives | Accuracy | Precision | Recall | F1 |\n"
+            "|---|---|---|---|---|---|---|")
+    lines = [f"# Scorecard: {card['model']}", "", card["summary"], "", "## Targets", "",
+             "| Metric | Value | Target | Met |", "|---|---|---|---|"]
+    lines += [f"| {t['metric']} | {t['value']:.3f} | {t['target']} | "
+              f"{'yes' if t['met'] else 'no'} |" for t in card["targets"]]
+    lines += ["", "## All test texts", "", head, row("all", card["overall"]),
+              "", "## Cohorts", "", head]
+    lines += [row(name, m) for name, m in card["cohorts"].items()]
+    lines += ["", f"## Fairness (largest difference between groups with >= "
+              f"{card['fairness_min_rows']} rows and >= {card['fairness_min_positives']} "
+              "positives)", "",
+              "| Feature | Metric | Best group | Worst group | Difference |",
+              "|---|---|---|---|---|"]
+    lines += [f"| {f['feature']} | {f['metric']} | {f['best']} | {f['worst']} | "
+              f"{f['difference']:.3f} |" for f in card["fairness"]]
+    for feature, values in card["groups"].items():
+        lines += ["", f"## Per {feature}", "", head] + [row(v, m) for v, m in values.items()]
+    return "\n".join(lines) + "\n"
+
+
+def log_scorecard(card: dict) -> None:
+    """Scorecard numbers as MLflow metrics, only inside Azure ML (as the other components)."""
+    import os
+
+    if not os.environ.get("MLFLOW_TRACKING_URI"):
+        return
+    import mlflow
+
+    metrics = {f"scorecard_{m}": card["overall"][m]
+               for m in ("accuracy", "precision", "recall", "f1")}
+    for name, m in card["cohorts"].items():
+        key = name.lower().replace(" ", "_")
+        metrics.update({f"cohort_{key}_{k}": m[k] for k in ("recall", "precision", "f1")})
+    for f in card["fairness"]:
+        metrics[f"gap_{f['metric']}_{f['feature']}"] = f["difference"]
+    mlflow.log_metrics(metrics)
+
+
 def write_table(rows: list[dict], folder: Path) -> None:
     """data.jsonl + MLTable (one JSON object per line), the format validate_alerts also uses."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -269,6 +380,11 @@ def main(argv: list[str] | None = None) -> None:
     d.add_argument("--train-rows", type=int, default=TRAIN_ROWS)
     d.add_argument("--train-table", type=Path, required=True)
     d.add_argument("--test-table", type=Path, required=True)
+    c = sub.add_parser("scorecard", help="MLflow model + test table -> scorecard.md/.json")
+    c.add_argument("--model", type=Path, required=True, help="MLflow model folder (model.pkl)")
+    c.add_argument("--test-table", type=Path, required=True)
+    c.add_argument("--config", type=Path, required=True, help="rai_scorecard.json")
+    c.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
     if args.command == "model":
@@ -277,6 +393,24 @@ def main(argv: list[str] | None = None) -> None:
         model = hazard_rai.HazardLabelModel.from_folder(args.hazard, args.label)
         hazard_rai.save_mlflow_model(model, args.output)
         print(f"saved {args.label} (threshold {model.threshold}) to {args.output}")
+        return
+    if args.command == "scorecard":
+        import pickle
+
+        import hazard_rai  # the pickle names this module
+
+        with (args.model / "model.pkl").open("rb") as f:
+            model = pickle.load(f)
+        if not isinstance(model, hazard_rai.HazardLabelModel):
+            raise TypeError(f"{args.model} does not hold a HazardLabelModel")
+        rows = read_jsonl(args.test_table)
+        y_pred = [int(p) for p in model.predict([[r[f] for f in FEATURES] for r in rows])]
+        card = scorecard(rows, y_pred, json.loads(args.config.read_text(encoding="utf-8")))
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "scorecard.json").write_text(json.dumps(card, indent=2), encoding="utf-8")
+        (args.output / "scorecard.md").write_text(scorecard_markdown(card), encoding="utf-8")
+        log_scorecard(card)
+        print(scorecard_markdown(card))
         return
     train, test = rai_tables(read_jsonl(args.documents), read_jsonl(args.test), args.label,
                              args.train_rows)
