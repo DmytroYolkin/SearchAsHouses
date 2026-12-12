@@ -26,6 +26,7 @@ import json
 import os
 import random
 import re
+import time
 from pathlib import Path
 
 import baselines as bl
@@ -336,6 +337,25 @@ def hazard_metrics(documents: list[dict], hazard_dir: Path,
     return report
 
 
+def log_metrics_in_chunks(mlflow, metrics: dict, chunk: int = 100, tries: int = 3,
+                          wait: float = 10.0) -> None:
+    """Log the metrics to MLflow in requests of `chunk` metrics; a failed request is tried
+    again after `wait` seconds (`tries` times in all). One request with every metric was
+    answered by Azure ML with 'Etag conflict' and failed the step (#207)."""
+    items = list(metrics.items())
+    for start in range(0, len(items), chunk):
+        part = dict(items[start:start + chunk])
+        for attempt in range(1, tries + 1):
+            try:
+                mlflow.log_metrics(part)
+                break
+            except Exception as error:  # MLflow's RestException and network errors
+                if attempt == tries:
+                    raise
+                print(f"log_metrics failed ({str(error)[:120]}); try {attempt + 1} of {tries}")
+                time.sleep(wait)
+
+
 def feedback_metrics(decisions: list[dict]) -> dict:
     """Officer decisions (#67) on screenings of the deployed bundles: the results in practice.
 
@@ -413,7 +433,8 @@ def main() -> None:
     if os.environ.get("MLFLOW_TRACKING_URI"):  # set by Azure ML inside a job
         import mlflow
 
-        mlflow.log_metrics({k: float(v) for k, v in report.items() if v is not None})
+        log_metrics_in_chunks(mlflow, {k: float(v) for k, v in report.items()
+                                       if v is not None})
         mlflow.log_dict(country_table, "country.json")
     print(json.dumps(report, indent=2))
 

@@ -256,3 +256,4 @@ EUR 71.06 left of the EUR 82 budget: EUR 10.94 spent (budget searchashouses-90, 
 | 2026-12-12 | #202 | #71 | train_hazard as a sweep job in train_pipeline.yml (4 trials, one at a time, bandit on per-epoch val_macro_f1); train.yml waits up to 6 h; tests for the sweep settings |
 | 2026-12-12 | #206 | #205 | Bug fix: the hazard sweep's sampling_algorithm is the plain name `random` (the dict with a seed was refused at submit in train.yml run 48978235293); test on the sweep node's REST object |
 | 2026-12-12 | #204 | #75 | publish_hf.py + model card; matcher of bundle 7 published as dmytroyolkin/searchashouses-matcher (public, loads anonymously); 2 tests |
+| 2026-12-12 | #TBD | #207 | Bug fix: evaluate logs its metrics to MLflow in chunks of 100 with 3 tries (one big log_batch got 'Etag conflict' in gentle_lunch_1wjz2p9g30 after the sweep and re-ranker had finished); 2 tests |

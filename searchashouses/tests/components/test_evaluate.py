@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 PROJECT = Path(__file__).resolve().parents[2]  # searchashouses/
 sys.path.insert(0, str(PROJECT / "azureml" / "components" / "evaluate" / "src"))
 import metrics as m  # noqa: E402
@@ -271,3 +273,38 @@ def test_hazard_metrics_on_alert_texts_and_listing_views(monkeypatch, tmp_path):
     assert report["hazard_views_en_gap_points"] == 0.0  # TF-IDF reads English
     assert report["hazard_views_nl_gap_points"] > 0  # but not Dutch
     assert "hazard_views_fr_macro_f1" not in report  # no French views
+
+
+def test_metrics_are_logged_in_chunks_and_a_failed_chunk_is_retried(monkeypatch):
+    """#207: Azure ML answered one big log_batch with an Etag conflict. evaluate logs in
+    chunks and tries a failed chunk again."""
+    import evaluate as ev
+
+    class FlakyMlflow:
+        def __init__(self):
+            self.calls, self.logged = [], {}
+
+        def log_metrics(self, values):
+            self.calls.append(len(values))
+            if len(self.calls) == 2:  # the second request fails once
+                raise RuntimeError("RESOURCE_ALREADY_EXISTS: Etag conflict")
+            self.logged.update(values)
+
+    monkeypatch.setattr(ev.time, "sleep", lambda seconds: None)
+    fake = FlakyMlflow()
+    metrics = {f"m{i}": float(i) for i in range(250)}
+    ev.log_metrics_in_chunks(fake, metrics, chunk=100)
+    assert fake.logged == metrics
+    assert fake.calls == [100, 100, 100, 50]  # chunk 2 sent twice
+
+
+def test_metrics_logging_gives_up_after_the_last_try(monkeypatch):
+    import evaluate as ev
+
+    class BrokenMlflow:
+        def log_metrics(self, values):
+            raise RuntimeError("down")
+
+    monkeypatch.setattr(ev.time, "sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError):
+        ev.log_metrics_in_chunks(BrokenMlflow(), {"a": 1.0}, tries=3)
