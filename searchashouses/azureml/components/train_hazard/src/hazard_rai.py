@@ -1,0 +1,292 @@
+"""The hazard classifier in the format of the Azure ML Responsible AI dashboard (#73).
+
+Why a tabular view of a text model: Microsoft removed the RAI text component (rai_text_insights)
+from the azureml registry in August 2025 (azureml-assets PR #4376). Only the tabular components
+are left (rai_tabular_insight_constructor, _erroranalysis, _explanation, _insight_gather,
+_score_card, version 0.22.0). They need:
+- a binary or multiclass classifier, saved as an MLflow model in the sklearn flavour (the
+  constructor unwraps that flavour to the Python object) with predict() and predict_proba();
+- a train and a test table (MLTable or Parquet) of numeric or categorical columns + the target.
+
+So the multi-label classifier is shown one risk type at a time (default Chemical: 41% of the
+test alerts). HazardLabelModel.predict_proba(table) runs the classifier on the `text` column and
+returns [P(no label), P(label)]; predict() applies the label's own threshold from
+hazard_config.json, as the models service does. The other columns (language, view, category,
+origin, words) are only there for the error analysis and the cohorts; the model ignores them.
+
+The model files (encoder/, head.pt, hazard_config.json) travel inside the pickled object as
+bytes, so the MLflow folder holds everything; on the first prediction they are written to a
+temporary folder and loaded with torch + transformers.
+
+Commands (run from searchashouses/):
+  python azureml/components/train_hazard/src/hazard_rai.py model --hazard <bundle>/hazard \
+      --label Chemical --output <folder>          # MLflow model folder, then az ml model create
+  python azureml/components/train_hazard/src/hazard_rai.py data --documents <build_pairs docs> \
+      --test <build_pairs test> --label Chemical --train <folder> --test-table <folder>
+"""
+
+import argparse
+import json
+import random
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+
+import hazard_labels as hl
+
+DEFAULT_LABEL = "Chemical"
+TARGET = "target"  # 1 = the alert behind the text has the label's risk type
+FEATURES = ["text", "language", "view", "category", "origin", "words"]
+CATEGORICAL = ["text", "language", "view", "category", "origin"]  # strings must be categorical
+MIN_COHORT_ALERTS = 10  # categories / origin countries with fewer test alerts -> "Other" (#72)
+TRAIN_ROWS = 1000  # sample of training alerts: the dashboard needs a train table, not all 11,840
+SEED = 42
+MODEL_FILES = ("hazard_config.json", "head.pt", "encoder/")
+MLTABLE = """paths:
+  - file: ./data.jsonl
+transformations:
+  - read_json_lines:
+      encoding: utf8
+      include_path_column: false
+"""
+# Installed by the RAI components (use_model_dependency: true) next to their own packages:
+# only what the model adds. CPU wheel of torch (the default wheel pulls ~2 GB of CUDA).
+# The registry's responsibleai-tabular environment runs Python 3.10 (its GitHub spec says 3.11),
+# so these are the newest versions with 3.10 wheels: torch 2.15 and transformers >= 5.21 need
+# 3.11 (first Azure run: "No matching distribution found for torch==2.15.0+cpu"). Checked: the
+# bundle's classifier (saved with torch 2.15 / transformers 5.24.1) gives the same predictions.
+CONDA_ENV = {
+    "name": "hazard-rai",
+    "channels": ["conda-forge"],
+    "dependencies": ["pip", {"pip": [
+        "--extra-index-url https://download.pytorch.org/whl/cpu",
+        "torch==2.14.1+cpu",
+        "transformers==5.20.2",
+    ]}],
+}
+
+
+class HazardLabelModel:
+    """One risk type of the hazard classifier as a binary sklearn-style classifier."""
+
+    def __init__(self, files: dict[str, bytes], label: str):
+        config = json.loads(files["hazard_config.json"].decode("utf-8"))
+        if label not in config["labels"]:
+            raise ValueError(f"{label!r} is not a label of this classifier: {config['labels']}")
+        self.files = files  # relative path -> bytes
+        self.label = label
+        self.labels = config["labels"]
+        self.threshold = float(config["thresholds"][label])
+        self.max_length = int(config["max_length"])
+        self.classes_ = [0, 1]
+        self._scorer = None  # texts -> P(label); loaded on first use, never pickled
+        self._cache: dict[str, float] = {}  # the dashboard asks for the same rows several times
+
+    @classmethod
+    def from_folder(cls, folder: Path, label: str = DEFAULT_LABEL) -> "HazardLabelModel":
+        """Read a train_hazard output folder (or a bundle's hazard/) into memory."""
+        files = {}
+        for path in sorted(Path(folder).rglob("*")):
+            relative = path.relative_to(folder).as_posix()
+            if path.is_file() and relative.startswith(MODEL_FILES):
+                files[relative] = path.read_bytes()
+        missing = [f for f in ("hazard_config.json", "head.pt") if f not in files]
+        if missing or not any(f.startswith("encoder/") for f in files):
+            raise FileNotFoundError(f"{folder} is not a hazard model folder (missing {missing})")
+        return cls(files, label)
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        state["_scorer"], state["_cache"] = None, {}
+        return state
+
+    def fit(self, X=None, y=None):  # noqa: N803 (sklearn names): already trained
+        return self
+
+    def _load(self):
+        """Write the files to a temporary folder and build texts -> P(label) with torch."""
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+
+        folder = Path(tempfile.mkdtemp(prefix="hazard-rai-"))
+        for relative, data in self.files.items():
+            (folder / relative).parent.mkdir(parents=True, exist_ok=True)
+            (folder / relative).write_bytes(data)
+        tokenizer = AutoTokenizer.from_pretrained(str(folder / "encoder"))
+        encoder = AutoModel.from_pretrained(str(folder / "encoder")).eval()
+        head = torch.nn.Linear(encoder.config.hidden_size, len(self.labels))
+        head.load_state_dict(torch.load(folder / "head.pt"))
+        head.eval()
+        column = self.labels.index(self.label)
+
+        def scorer(texts: list[str]) -> list[float]:
+            probs = []
+            with torch.no_grad():
+                for start in range(0, len(texts), 64):
+                    enc = tokenizer(texts[start:start + 64], padding=True, truncation=True,
+                                    max_length=self.max_length, return_tensors="pt")
+                    tokens = encoder(**enc).last_hidden_state
+                    mask = enc["attention_mask"].unsqueeze(-1).float()
+                    pooled = (tokens * mask).sum(1) / mask.sum(1).clamp(min=1.0)
+                    probs += torch.sigmoid(head(pooled))[:, column].tolist()
+            return probs
+
+        return scorer
+
+    def _texts(self, X) -> list[str]:  # noqa: N803
+        """The `text` column of a DataFrame (or of a 2-D array in FEATURES order)."""
+        if hasattr(X, "columns"):
+            return [str(t) for t in X["text"]]
+        return [str(row[FEATURES.index("text")]) for row in X]
+
+    def _positive(self, X) -> list[float]:  # noqa: N803
+        texts = self._texts(X)
+        new = sorted({t for t in texts if t not in self._cache})
+        if new:
+            if self._scorer is None:
+                self._scorer = self._load()
+            self._cache.update(zip(new, self._scorer(new)))
+        return [self._cache[t] for t in texts]
+
+    def predict_proba(self, X):  # noqa: N803
+        import numpy as np
+
+        positive = np.array(self._positive(X), dtype=float)
+        return np.column_stack([1.0 - positive, positive])
+
+    def predict(self, X):  # noqa: N803
+        import numpy as np
+
+        return (np.array(self._positive(X)) >= self.threshold).astype(int)
+
+
+def save_mlflow_model(model: "HazardLabelModel", output: Path) -> None:
+    """MLflow sklearn-flavour folder; this file goes along as code, so the pickle can load.
+
+    Plain pickle, not cloudpickle: the pickle then names the class `hazard_rai.HazardLabelModel`
+    (found in the model's code/ folder) and holds only bytes, strings and numbers, so it loads
+    with any cloudpickle version. The model must be made from the imported module, not from
+    __main__ (a class of __main__ would be pickled by value; main() takes care of that).
+    """
+    if type(model).__module__ != "hazard_rai":
+        raise TypeError("make the model with hazard_rai.HazardLabelModel, not from __main__")
+    import mlflow.sklearn
+
+    mlflow.sklearn.save_model(model, str(output), conda_env=CONDA_ENV,
+                              code_paths=[str(Path(__file__).with_name("hazard_rai.py")),
+                                          str(Path(__file__).with_name("hazard_labels.py"))],
+                              serialization_format="pickle")
+    drop_mlflow_pin(Path(output))
+
+
+def drop_mlflow_pin(folder: Path) -> None:
+    """Remove the `mlflow==<version>` line MLflow adds to conda.yaml and requirements.txt.
+
+    The RAI environment brings its own (patched) MLflow; installing this one over it with
+    use_model_dependency would change the components' own environment.
+    """
+    for name in ("conda.yaml", "requirements.txt"):
+        path = folder / name
+        lines = path.read_text(encoding="utf-8").splitlines()
+        kept = [line for line in lines if not line.strip().lstrip("- ").startswith("mlflow==")]
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+
+
+def read_jsonl(folder: Path) -> list[dict]:
+    rows = []
+    for path in sorted(Path(folder).glob("*.jsonl")):
+        with path.open(encoding="utf-8") as f:
+            rows += [json.loads(line) for line in f if line.strip()]
+    return rows
+
+
+def keep_common(values: list, min_count: int, other: str = "Other") -> dict:
+    """value -> itself when it occurs >= min_count times, else `other`."""
+    counts = Counter(values)
+    return {v: v if counts[v] >= min_count else other for v in counts}
+
+
+def rai_tables(documents: list[dict], test_pairs: list[dict], label: str = DEFAULT_LABEL,
+               train_rows: int = TRAIN_ROWS, seed: int = SEED,
+               min_alerts: int = MIN_COHORT_ALERTS) -> tuple[list[dict], list[dict]]:
+    """(train, test) rows with FEATURES + TARGET for the RAI constructor.
+
+    test  = every listing view of the test alerts (EN, NL, FR title + description), the texts
+            the models service gets from the gateway; normal listings (no alert) are left out
+    train = a random sample of the training alerts' own texts (English, view "alert")
+    target = 1 when the alert has a risk type that train_hazard maps to `label`
+    Cohorts: category and origin country of the alert; those with fewer than `min_alerts`
+    test alerts become "Other", no country -> "unknown" (as evaluate's country metrics, #72).
+    """
+    train_docs = [d for d in documents if d["split"] == "train"]
+    labels, mapping = hl.label_map(train_docs)  # the same rule train_hazard used
+    if label not in labels:
+        raise ValueError(f"{label!r} is not a classifier label: {labels}")
+    fallback = hl.OTHER_LABEL if hl.OTHER_LABEL in labels else None
+    by_id = {d["alert_id"]: d for d in documents}
+    test_docs = [d for d in documents if d["split"] == "test"]
+    category = keep_common([d.get("category") or "Other" for d in test_docs], min_alerts)
+    origin = keep_common([d.get("country_of_origin") or "unknown" for d in test_docs],
+                         min_alerts, other="other")
+
+    def row(text: str, doc: dict, language: str, view: str) -> dict:
+        wanted = {mapping.get(r, fallback) for r in doc.get("risk_types") or []}
+        country = doc.get("country_of_origin") or "unknown"
+        return {"text": text, "language": language, "view": view,
+                "category": category.get(doc.get("category") or "Other", "Other"),
+                "origin": "unknown" if country == "unknown" else origin.get(country, "other"),
+                "words": len(text.split()), TARGET: int(label in wanted)}
+
+    test = [row(p["query"], by_id[p["alert_id"]], p.get("lang", "en"), p["view"])
+            for p in test_pairs if p.get("alert_id") and p["alert_id"] in by_id]
+    sample = random.Random(seed).sample(train_docs, min(train_rows, len(train_docs)))
+    train = [row(d["text"], d, "en", "alert") for d in sample]
+    return train, test
+
+
+def write_table(rows: list[dict], folder: Path) -> None:
+    """data.jsonl + MLTable (one JSON object per line), the format validate_alerts also uses."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "data.jsonl").open("w", encoding="utf-8", newline="\n") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    (folder / "MLTable").write_text(MLTABLE, encoding="utf-8", newline="\n")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    m = sub.add_parser("model", help="hazard folder -> MLflow model folder for the RAI dashboard")
+    m.add_argument("--hazard", type=Path, required=True,
+                   help="train_hazard output or a bundle's hazard/ folder")
+    m.add_argument("--label", default=DEFAULT_LABEL)
+    m.add_argument("--output", type=Path, required=True)
+    d = sub.add_parser("data", help="build_pairs outputs -> train and test MLTable folders")
+    d.add_argument("--documents", type=Path, required=True)
+    d.add_argument("--test", type=Path, required=True)
+    d.add_argument("--label", default=DEFAULT_LABEL)
+    d.add_argument("--train-rows", type=int, default=TRAIN_ROWS)
+    d.add_argument("--train-table", type=Path, required=True)
+    d.add_argument("--test-table", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    if args.command == "model":
+        import hazard_rai  # this file as a module: the pickle must name hazard_rai, not __main__
+
+        model = hazard_rai.HazardLabelModel.from_folder(args.hazard, args.label)
+        hazard_rai.save_mlflow_model(model, args.output)
+        print(f"saved {args.label} (threshold {model.threshold}) to {args.output}")
+        return
+    train, test = rai_tables(read_jsonl(args.documents), read_jsonl(args.test), args.label,
+                             args.train_rows)
+    write_table(train, args.train_table)
+    write_table(test, args.test_table)
+    for name, rows in (("train", train), ("test", test)):
+        positives = sum(r[TARGET] for r in rows)
+        print(f"{name}: {len(rows)} rows, {positives} with {args.label}, "
+              f"languages {dict(Counter(r['language'] for r in rows))}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
