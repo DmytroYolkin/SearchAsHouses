@@ -52,13 +52,17 @@ transformations:
 """
 # Installed by the RAI components (use_model_dependency: true) next to their own packages:
 # only what the model adds. CPU wheel of torch (the default wheel pulls ~2 GB of CUDA).
+# The registry's responsibleai-tabular environment runs Python 3.10 (its GitHub spec says 3.11),
+# so these are the newest versions with 3.10 wheels: torch 2.15 and transformers >= 5.21 need
+# 3.11 (first Azure run: "No matching distribution found for torch==2.15.0+cpu"). Checked: the
+# bundle's classifier (saved with torch 2.15 / transformers 5.24.1) gives the same predictions.
 CONDA_ENV = {
     "name": "hazard-rai",
     "channels": ["conda-forge"],
     "dependencies": ["pip", {"pip": [
         "--extra-index-url https://download.pytorch.org/whl/cpu",
-        "torch==2.15.0+cpu",
-        "transformers==5.24.1",
+        "torch==2.14.1+cpu",
+        "transformers==5.20.2",
     ]}],
 }
 
