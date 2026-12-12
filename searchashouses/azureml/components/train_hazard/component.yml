@@ -1,5 +1,5 @@
 $schema: https://azuremlschemas.azureedge.net/latest/commandComponent.schema.json
-# Issue #25 (code from #24); the sweep over its settings comes in #71.
+# Issue #25 (code from #24); train_pipeline.yml sweeps epochs, unfreeze_layers and lr (#71).
 type: command
 name: train_hazard
 display_name: Train hazard classifier

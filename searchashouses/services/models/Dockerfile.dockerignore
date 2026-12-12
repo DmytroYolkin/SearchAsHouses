@@ -1,10 +1,13 @@
 # The base image (Dockerfile) is built with searchashouses/ as context (#66), so this file sends
-# only what it needs: the service code and the three pipeline modules the index refresh reuses.
+# only what it needs: the service code, the three pipeline modules the index refresh reuses and
+# the two re-ranker modules of train_reranker (#70).
 *
 !services/models/requirements.txt
 !services/models/models_service
 !azureml/components/validate_alerts/src/validate_alerts.py
 !azureml/components/build_pairs/src/build_pairs.py
 !azureml/components/build_index/src/build_index.py
+!azureml/components/train_reranker/src/reranker_model.py
+!azureml/components/train_reranker/src/reranker_features.py
 **/__pycache__
 **/*.pyc

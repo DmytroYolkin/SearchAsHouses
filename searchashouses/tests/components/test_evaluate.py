@@ -229,3 +229,45 @@ def test_handwritten_listings_text_recall_and_verdict_share(tmp_path):
     assert report["handwritten_flag_rate"] == 1.0  # every best alert reaches 0.60
     assert report["handwritten_caught_at_threshold"] == 2 / 3  # B only at 0.50
 
+
+
+def test_hazard_metrics_on_alert_texts_and_listing_views(monkeypatch, tmp_path):
+    """#199: the hazard model vs TF-IDF + LR on the alert texts and on their EN/NL/FR listing
+    views. TF-IDF only learns English words; the fake multilingual model reads all three."""
+    import evaluate as ev
+
+    words = {"Choking": ("toy", "speelgoed", "jouet"), "Fire": ("charger", "lader", "chargeur")}
+    labels = ["Choking", "Fire"]
+
+    def fake_probs(hazard_dir, texts):
+        probs = [[0.9 if any(w in t.lower() for w in words[label]) else 0.1 for label in labels]
+                 for t in texts]
+        return probs, {"labels": labels, "label_map": {x: x for x in labels},
+                       "thresholds": dict.fromkeys(labels, 0.5)}
+
+    monkeypatch.setattr(ev, "hazard_probs", fake_probs)
+    documents = []
+    for i in range(40):  # training alerts in English only
+        label = labels[i % 2]
+        text = f"small plastic toy number {i}" if label == "Choking" else f"usb charger {i}"
+        documents.append({"alert_id": f"T{i}", "split": "train", "text": text,
+                          "risk_types": [label]})
+    documents += [{"alert_id": "A", "split": "test", "text": "wooden toy", "risk_types":
+                   ["Choking"]},
+                  {"alert_id": "B", "split": "test", "text": "phone charger", "risk_types":
+                   ["Fire"]}]
+    views = [{"query": "wooden toy", "alert_id": "A", "label": 1, "lang": "en"},
+             {"query": "houten speelgoed", "alert_id": "A", "label": 1, "lang": "nl"},
+             {"query": "phone charger", "alert_id": "B", "label": 1, "lang": "en"},
+             {"query": "telefoon lader", "alert_id": "B", "label": 1, "lang": "nl"}]
+
+    alone = ev.hazard_metrics(documents, tmp_path)
+    report = ev.hazard_metrics(documents, tmp_path, views)
+    assert "hazard_views_macro_f1" not in alone and alone["hazard_test_alerts"] == 2
+    for key, value in alone.items():  # the alert-text numbers do not change with views
+        assert report[key] == value
+    assert report["hazard_views_count"] == 4 and report["hazard_views_nl_count"] == 2
+    assert report["hazard_views_macro_f1"] == 1.0
+    assert report["hazard_views_en_gap_points"] == 0.0  # TF-IDF reads English
+    assert report["hazard_views_nl_gap_points"] > 0  # but not Dutch
+    assert "hazard_views_fr_macro_f1" not in report  # no French views

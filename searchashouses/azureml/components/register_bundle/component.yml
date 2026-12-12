@@ -5,9 +5,9 @@ name: register_bundle
 display_name: Register the bundle
 version: "1"
 description: >-
-  Puts the matcher, the FAISS index and the hazard classifier with the evaluate report in one folder
-  and registers it as the model searchashouses-bundle, tagged with the data asset versions, the git
-  commit, the deploy flag and the verdict threshold.
+  Puts the matcher, the FAISS index, the hazard classifier and (optional) the re-ranker with the
+  evaluate report in one folder and registers it as the model searchashouses-bundle, tagged with
+  the data asset versions, the git commit, the deploy flag and the verdict threshold.
 
 inputs:
   matcher:
@@ -16,6 +16,10 @@ inputs:
     type: uri_folder
   hazard:
     type: uri_folder
+  reranker:
+    type: uri_folder
+    optional: true
+    description: model output of train_reranker (#70); copied to reranker/ when given
   report:
     type: uri_folder
     description: report output of evaluate (metrics.json, deploy.json)
@@ -32,7 +36,9 @@ inputs:
 outputs:
   bundle:
     type: uri_folder
-    description: matcher/, index/, hazard/, metrics.json, deploy.json, bundle.json (manifest + tags)
+    description: >-
+      matcher/, index/, hazard/, reranker/ (when given), metrics.json, deploy.json, bundle.json
+      (manifest + tags)
 
 code: ./src
 environment: azureml:train-cpu:1
@@ -41,6 +47,7 @@ command: >-
   --matcher ${{inputs.matcher}}
   --index ${{inputs.index}}
   --hazard ${{inputs.hazard}}
+  $[[--reranker ${{inputs.reranker}}]]
   --report ${{inputs.report}}
   --git-commit ${{inputs.git_commit}}
   --alerts-version ${{inputs.alerts_version}}

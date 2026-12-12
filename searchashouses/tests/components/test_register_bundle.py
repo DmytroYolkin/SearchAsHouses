@@ -56,3 +56,31 @@ def test_assemble_puts_all_parts_in_one_folder(tmp_path):
     manifest = json.loads((folder / "bundle.json").read_text())
     assert manifest == {"model_name": "searchashouses-bundle", "parts": ["matcher", "index",
                                                                          "hazard"], "tags": tags}
+
+
+def test_the_reranker_is_an_optional_part_of_the_bundle(tmp_path):
+    """#70: train_reranker's output goes to reranker/ and bundle.json lists it."""
+    parts = {}
+    for name in (*rb.PARTS, "reranker"):
+        parts[name] = tmp_path / "in" / name
+        parts[name].mkdir(parents=True)
+        (parts[name] / f"{name}.bin").write_text(name)
+    (parts["reranker"] / "metrics.json").write_text(json.dumps(
+        {"test_reranker_recall_at_1": 0.8714, "test_reranker_recall_at_10": 0.912,
+         "test_matcher_recall_at_1": 0.789}))
+    report = tmp_path / "report"
+    report.mkdir()
+    (report / "metrics.json").write_text(json.dumps(METRICS))
+    (report / "deploy.json").write_text(json.dumps(DEPLOY))
+
+    tags = {"git_commit": "06e3e6b", **rb.reranker_tags(parts["reranker"])}
+    assert tags["reranker"] == "true" and tags["reranker_recall_at_1"] == "0.8714"
+    assert tags["reranker_recall_at_10"] == "0.9120"
+    folder = rb.assemble(parts, report, tmp_path / "with", tags)
+    assert (folder / "reranker" / "reranker.bin").read_text() == "reranker"
+    manifest = json.loads((folder / "bundle.json").read_text())
+    assert manifest["parts"] == ["matcher", "index", "hazard", "reranker"]
+
+    without = rb.assemble({**parts, "reranker": None}, report, tmp_path / "without", {})
+    assert not (without / "reranker").exists() and rb.reranker_tags(None) == {}
+    assert json.loads((without / "bundle.json").read_text())["parts"] == list(rb.PARTS)

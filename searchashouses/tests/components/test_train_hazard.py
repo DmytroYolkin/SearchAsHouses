@@ -92,7 +92,8 @@ def test_results_go_to_mlflow_with_safe_names():
                "val_per_label_f1": {"Chemical": 0.9, "Health risk / other": 0.5}}
     config = {"thresholds": {"Chemical": 0.3, "Health risk / other": 0.5}}
     th.log_results(fake, metrics, config)
-    assert fake.metrics == {"val_macro_f1": 0.7, "labels": 2.0, "f1_chemical": 0.9,
+    # val_macro_f1 is logged after every epoch (step = epoch, #71), not again at the end
+    assert fake.metrics == {"labels": 2.0, "f1_chemical": 0.9,
                             "f1_health_risk_other": 0.5, "threshold_chemical": 0.3,
                             "threshold_health_risk_other": 0.5}
     assert fake.files == {"hazard_config.json": config}
@@ -105,3 +106,27 @@ def test_no_mlflow_outside_azure_ml(monkeypatch):
 
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     assert th.mlflow_or_none() is None
+
+
+def test_pipeline_sweeps_train_hazard_within_the_quota():
+    """#71: the hazard step is a sweep over train_hazard's own inputs, ranked on the metric that
+    train_hazard logs per epoch, one trial at a time (one D4s_v3 node in the quota)."""
+    import yaml
+
+    project = Path(__file__).resolve().parents[2]
+    pipeline = yaml.safe_load((project / "azureml" / "pipelines" / "train_pipeline.yml")
+                              .read_text(encoding="utf-8"))
+    component = yaml.safe_load((project / "azureml" / "components" / "train_hazard" /
+                                "component.yml").read_text(encoding="utf-8"))
+    source = (project / "azureml" / "components" / "train_hazard" / "src" /
+              "train_hazard.py").read_text(encoding="utf-8")
+    sweep = pipeline["jobs"]["hazard"]
+    assert sweep["type"] == "sweep"
+    assert sweep["trial"] == "../components/train_hazard/component.yml"
+    assert set(sweep["search_space"]) <= set(component["inputs"])
+    assert sweep["limits"]["max_concurrent_trials"] == 1
+    assert sweep["limits"]["max_total_trials"] <= 8
+    assert sweep["objective"] == {"goal": "maximize", "primary_metric": "val_macro_f1"}
+    assert 'log_metric("val_macro_f1"' in source  # early termination needs it per epoch
+    for step in ("evaluate", "register"):  # the best trial's model goes on
+        assert pipeline["jobs"][step]["inputs"]["hazard"] == "${{parent.jobs.hazard.outputs.model}}"

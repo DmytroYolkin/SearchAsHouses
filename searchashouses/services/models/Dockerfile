@@ -18,9 +18,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY services/models/models_service ./models_service
 # validate_alerts, build_pairs and build_index code for models_service/refresh.py (#66): new
 # alerts get exactly the cleaning, text and references of the training pipeline.
+# train_reranker's model and feature code for the re-ranker in /candidates (#70): serving scores
+# exactly like training. The re-ranker weights come from the bundle (reranker/), not the internet.
 COPY azureml/components/validate_alerts/src/validate_alerts.py \
      azureml/components/build_pairs/src/build_pairs.py \
-     azureml/components/build_index/src/build_index.py ./components/
+     azureml/components/build_index/src/build_index.py \
+     azureml/components/train_reranker/src/reranker_model.py \
+     azureml/components/train_reranker/src/reranker_features.py ./components/
 
 # A non-root user: the service only reads the bundle.
 RUN useradd --create-home --uid 10001 app && chown -R app /app

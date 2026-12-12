@@ -1,8 +1,8 @@
 $schema: https://azuremlschemas.azureedge.net/latest/pipelineJob.schema.json
 # The training pipeline (#30): raw alerts -> registered searchashouses-bundle.
 #   validate_alerts -> translate_nl_fr (parallel job, #36/#37) -> build_pairs
-#   -> train_hazard + train_matcher -> build_index -> train_reranker (#69) + evaluate
-#   -> register_bundle
+#   -> train_hazard (sweep, #71) + train_matcher -> build_index -> train_reranker (#69) + evaluate
+#   -> register_bundle (with the re-ranker in reranker/, served by the models service, #70)
 # Components come from this repo (not from registered versions), so the code that runs is the
 # code of the commit passed as git_commit. Unchanged steps are reused by Azure ML.
 # Run from searchashouses/ (train.yml does this in #32):
@@ -61,13 +61,42 @@ jobs:
       listings: ${{parent.inputs.listings}}
       translations: ${{parent.jobs.translate.outputs.translations}}
 
+  # Sweep over train_hazard (#71). Search space from #113: the model is level with TF-IDF on
+  # English alert texts and more capacity did not help, so it stays small and near the
+  # defaults (epochs 4, top 4 layers, lr 1e-4). One trial at a time: the 6-vCPU family quota
+  # allows one D4s_v3 node. Trials are ranked on validation macro-F1 (alert texts); evaluate
+  # then checks the target on the EN/NL/FR listing views (#199) with the best trial's model.
   hazard:
-    type: command
-    component: ../components/train_hazard/component.yml
+    type: sweep
+    trial: ../components/train_hazard/component.yml
     inputs:
       documents: ${{parent.jobs.pairs.outputs.documents}}
+    search_space:
+      epochs:
+        type: choice
+        values: [3, 4, 5]
+      unfreeze_layers:
+        type: choice
+        values: [2, 4, 6]
+      lr:
+        type: choice
+        values: [0.00005, 0.0001, 0.0002]
+    sampling_algorithm:
+      type: random
+      seed: 42
+    objective:
+      goal: maximize
+      primary_metric: val_macro_f1  # logged after every epoch
+    early_termination:  # after epoch 2: stop a trial 5% or more below the best one so far
+      type: bandit
+      evaluation_interval: 1
+      delay_evaluation: 2
+      slack_factor: 0.05
     limits:
-      timeout: 14400  # 4 h
+      max_total_trials: 4
+      max_concurrent_trials: 1
+      trial_timeout: 5400  # 90 min (5 epochs, 6 layers: ~45 min)
+      timeout: 18000  # 5 h for the whole sweep
 
   matcher:
     type: command
@@ -122,6 +151,7 @@ jobs:
       matcher: ${{parent.jobs.matcher.outputs.model}}
       index: ${{parent.jobs.index.outputs.index}}
       hazard: ${{parent.jobs.hazard.outputs.model}}
+      reranker: ${{parent.jobs.reranker.outputs.model}}  # #70: served by the models service
       report: ${{parent.jobs.evaluate.outputs.report}}
       git_commit: ${{parent.inputs.git_commit}}
       alerts_version: ${{parent.inputs.alerts_version}}

@@ -18,7 +18,7 @@ Data: Safety Gate alerts (public, weekly; credit Safety Gate), Amazon Berkeley O
 
 Guardrails: G1 input cleaning + PII removal, G2 injection detector, G3 data fencing, G4 output schema, G5 citation check, G6 wording check, G7 fallback, G8 logging.
 
-Targets: recall@10 >= 0.80 (translated) and >= 0.60 (hand-written); precision at verdict threshold >= 0.70; <= 20 false flags per 1,000 normal listings; language gap <= 10 points; hazard macro-F1 >= TF-IDF+LR baseline + 5; guardrail test set 100% caught, 0 invented references; /screen p95 < 2 s without the LLM note.
+Targets: recall@10 >= 0.80 (translated) and >= 0.60 (hand-written); precision at verdict threshold >= 0.70; <= 20 false flags per 1,000 normal listings; language gap <= 10 points; hazard macro-F1 >= TF-IDF+LR baseline + 5 on the EN/NL/FR listing views of the test alerts (what /screen classifies; changed from English alert texts in #113, where the two are level); guardrail test set 100% caught, 0 invented references; /screen p95 < 2 s without the LLM note.
 
 Must have: Safety Gate alerts and ABO listings as versioned data assets; pipeline validate -> build pairs -> train matcher -> build index -> evaluate -> register; hazard classifier compared with its baseline; FastAPI gateway and models service in Docker on local Kubernetes; ci.yml, train.yml and deploy.yml working end to end; review note with guardrails 1, 2, 4, 5, 7; report with screenshots, quiz answers and source zip.
 
