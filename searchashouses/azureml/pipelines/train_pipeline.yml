@@ -81,9 +81,9 @@ jobs:
       lr:
         type: choice
         values: [0.00005, 0.0001, 0.0002]
-    sampling_algorithm:
-      type: random
-      seed: 42
+    # A plain name: in a pipeline the dict form {type: random, seed: 42} reaches Azure ML without
+    # an algorithm name and the submit is refused (#205). So the trials have no fixed seed.
+    sampling_algorithm: random
     objective:
       goal: maximize
       primary_metric: val_macro_f1  # logged after every epoch
