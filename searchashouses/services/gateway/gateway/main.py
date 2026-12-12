@@ -8,9 +8,13 @@
 
 /screen:
 1. listing text = title + brand + description; origin phrases are removed (as in training).
-2. models service: /candidates (top 10 alerts) and /hazards, called at the same time.
+2. models service: /candidates (top 10 alerts) and /hazards, called at the same time. With a
+   re-ranker in the bundle (#70) the alerts come in re-ranked order (rerank_score).
 3. verdict: "possible_match" if the best alert's similarity >= the bundle's verdict threshold,
    else "no_match". It is never a decision about the product: a human reviews every match.
+   The similarity is the matcher's best COSINE (top_score of /candidates), never the re-ranker
+   score: evaluate calibrated the threshold on the cosine, and the re-ranker score has another
+   scale. The re-ranker decides the order of the alerts shown, not the verdict.
 4. only for a possible match, and only when include_note is true: llm-guard /review writes the
    note. If llm-guard is slow or down, the screening still answers (note = null).
 
@@ -77,7 +81,8 @@ class FeedbackIn(BaseModel):
 
 class Candidate(BaseModel):
     alert_id: str
-    score: float
+    score: float  # matcher cosine similarity
+    rerank_score: float | None = None  # re-ranker score (#70): the order; null without one
     category: str | None = None
     risk_types: list[str] = []
     publication_date: str | None = None
@@ -93,6 +98,13 @@ class Hazard(BaseModel):
     score: float
 
 
+class Versions(BaseModel):
+    """What answered this screening (#70)."""
+
+    bundle: str
+    reranker: str | None  # "<base model>@<revision>" when the re-ranker ordered the alerts
+
+
 class ScreenOut(BaseModel):
     listing_id: str
     verdict: Literal["possible_match", "no_match"]
@@ -104,6 +116,7 @@ class ScreenOut(BaseModel):
     note_source: Literal["llm", "template", "not_requested", "no_match", "unavailable"]
     guardrails: dict | None
     bundle_version: str
+    versions: Versions
     latency_ms: int
     screening_id: str | None  # for POST /feedback (#56); null without a database
 
@@ -151,7 +164,12 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
             raise HTTPException(503, f"models service unavailable: {type(error).__name__}")
         candidates = found["candidates"]
         threshold = float(info["tags"]["verdict_threshold"])
-        top = candidates[0]["score"] if candidates else None
+        # The verdict uses the best cosine of the search (calibrated threshold), also when the
+        # re-ranker put another alert first. A models service before #70 has no top_score.
+        top = found.get("top_score")
+        if top is None and candidates:
+            top = max(c["score"] for c in candidates)
+        reranker = (info.get("reranker") or {}).get("model") if found.get("reranked") else None
         verdict = "possible_match" if top is not None and top >= threshold else "no_match"
         predicted = [h for h in hazards["hazards"] if h["predicted"]]
 
@@ -185,8 +203,9 @@ def create_app(transport: httpx.AsyncBaseTransport | None = None,
             listing_id=listing.listing_id, verdict=verdict, top_score=top,
             verdict_threshold=threshold, candidates=candidates[:SHOWN], hazards=shown,
             note=note, note_source=source, guardrails=guardrails,
-            bundle_version=info["bundle_version"], latency_ms=latency,
-            screening_id=screening_id)
+            bundle_version=info["bundle_version"],
+            versions=Versions(bundle=info["bundle_version"], reranker=reranker),
+            latency_ms=latency, screening_id=screening_id)
 
     @app.post("/feedback", status_code=201)
     async def feedback(body: FeedbackIn):

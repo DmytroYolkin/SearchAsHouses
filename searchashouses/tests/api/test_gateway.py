@@ -27,8 +27,9 @@ NOTE = {"summary": "Possible match with SR/03331/26.", "hazard_plain": "Small pa
 class FakeServices:
     """Answers like the models service and llm-guard; records what the gateway sent."""
 
-    def __init__(self, top_score=0.67, guard_up=True, models_up=True):
+    def __init__(self, top_score=0.67, guard_up=True, models_up=True, reranked=None):
         self.top_score, self.guard_up, self.models_up = top_score, guard_up, models_up
+        self.reranked = reranked  # a /candidates answer of a models service with a re-ranker
         self.sent = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -37,6 +38,11 @@ class FakeServices:
             self.sent[path] = json.loads(request.content)
         if host == "models" and not self.models_up or host == "llm-guard" and not self.guard_up:
             return httpx.Response(503)
+        if path == "/candidates" and self.reranked:
+            return httpx.Response(200, json=self.reranked)
+        if path == "/model-info" and self.reranked:
+            return httpx.Response(200, json={**INFO, "reranker": {
+                "model": "cross-encoder/mmarco@1427fd6", "candidates": 20}})
         if path == "/candidates":
             return httpx.Response(200, json={"candidates": [
                 {"alert_id": "SR/03331/26", "score": self.top_score, "category": "Toys",
@@ -73,6 +79,25 @@ def test_a_possible_match_gets_alerts_hazards_and_a_note():
     assert body["hazards"] == [{"risk_type": "Choking", "score": 0.9}]  # only predicted ones
     assert body["note"] == NOTE and body["note_source"] == "llm"
     assert "Gemaakt in China" not in services.sent["/candidates"]["text"]  # origin removed
+    assert body["versions"] == {"bundle": "2", "reranker": None}  # models service before #70
+
+
+RERANKED = {"top_score": 0.67, "reranked": True, "candidates": [  # models service with #70
+    {"alert_id": "A12/03411/24", "score": 0.6, "rerank_score": 3.2},
+    {"alert_id": "SR/03331/26", "score": 0.67, "rerank_score": 1.1}]}
+
+
+@pytest.mark.parametrize("top_score, verdict", [(0.67, "possible_match"), (0.62, "no_match")])
+def test_the_reranker_orders_the_alerts_but_the_verdict_stays_on_the_best_cosine(top_score,
+                                                                                 verdict):
+    """#70: threshold 0.6324 was calibrated on the cosine; the first alert's 0.6 does not count."""
+    services = FakeServices(reranked={**RERANKED, "top_score": top_score})
+    with client_for(services) as client:
+        body = client.post("/screen", json={**LISTING, "include_note": False}).json()
+    assert body["verdict"] == verdict and body["top_score"] == top_score
+    assert [c["alert_id"] for c in body["candidates"]] == ["A12/03411/24", "SR/03331/26"]
+    assert body["candidates"][0]["rerank_score"] == 3.2
+    assert body["versions"] == {"bundle": "2", "reranker": "cross-encoder/mmarco@1427fd6"}
 
 
 def test_no_match_never_calls_the_llm():
