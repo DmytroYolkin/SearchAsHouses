@@ -39,7 +39,7 @@ Responsible AI dashboard + scorecard for the hazard classifier, one risk type at
 
 - **Not used:** the explanation component (with the text as one categorical column, a feature importance would only say "text"); counterfactual and causal (text inputs cannot be changed feature by feature).
 - **Cohort filters:** an `includes` filter names a category by its position in the sorted values of the test table (erroranalysis encodes columns with sklearn's OrdinalEncoder), so `rai_data` writes `cohorts.json` from the same table instead of a fixed file.
-- **Inputs:** `documents` and `test` = build_pairs outputs of `good_tray_4gmz2csv1m` (bundle 5; bundles 7-10 reused them) by path, `model` / `model_info` = `hazard-rai:1`, `label`.
+- **Inputs:** `documents` and `test` = build_pairs outputs of `good_tray_4gmz2csv1m` (bundle 5; bundles 7-10 reused them) by path, `model` / `model_info` = `hazard-rai:2`, `label`.
 
 ```bash
 az ml job create -f azureml/pipelines/rai_pipeline.yml
