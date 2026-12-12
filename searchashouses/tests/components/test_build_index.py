@@ -52,12 +52,24 @@ def test_references_carry_the_alert_details_in_index_order():
          "model": "VX-2", "danger": "The charger can overheat.", "url": "https://example.org/a2",
          "description": "not copied"},
         {"alert_id": "A1", "product": "Xylophone", "brand": "Toyco", "name": "Music fun",
-         "model": "X1", "danger": "Small parts can come off.", "url": "https://example.org/a1"},
+         "model": "X1", "danger": "Small parts can come off.", "url": "https://example.org/a1",
+         "barcodes": ["5412345678901"]},
     ]
     references = bi.make_references(DOCUMENTS, alerts)
     assert [r["alert_id"] for r in references] == ["A1", "A2", "A3"]  # = index rows
     assert references[0]["danger"] == "Small parts can come off."
     assert references[1]["brand"] == "Voltix" and references[1]["url"] == "https://example.org/a2"
     assert references[0]["category"] == "Toys" and references[0]["risk_types"] == ["Choking"]
-    assert set(references[0]) == set(bi.REFERENCE_FIELDS) | set(bi.DETAIL_FIELDS)
+    assert set(references[0]) == (set(bi.REFERENCE_FIELDS) | set(bi.DETAIL_FIELDS)
+                                  | set(bi.RERANK_FIELDS))
     assert references[2]["danger"] is None  # an alert without details keeps its reference
+
+
+def test_references_carry_what_the_reranker_reads():
+    """#70: the embedded alert text and the barcodes, for the re-ranker in the models service."""
+    alerts = [{"alert_id": "A1", "brand": "Toyco", "barcodes": ["5412345678901"]},
+              {"alert_id": "A2", "brand": "Voltix", "barcodes": []}]
+    references = bi.make_references(DOCUMENTS, alerts)
+    assert references[0]["text"] == "Wooden xylophone with metal strips"  # = the indexed text
+    assert references[0]["barcodes"] == ["5412345678901"]
+    assert references[1]["barcodes"] == [] and references[2]["barcodes"] == []  # never None
