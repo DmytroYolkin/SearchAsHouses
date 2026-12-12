@@ -12,14 +12,18 @@ on:
             # the models image also holds this pipeline code (index refresh, #66)
             "searchashouses/azureml/components/validate_alerts/src/**",
             "searchashouses/azureml/components/build_pairs/src/**",
-            "searchashouses/azureml/components/build_index/src/**"]
+            "searchashouses/azureml/components/build_index/src/**",
+            # and the re-ranker code (#70)
+            "searchashouses/azureml/components/train_reranker/src/**"]
   push:
     branches: [main]
     paths: ["searchashouses/services/**", ".github/workflows/images.yml",
             # the models image also holds this pipeline code (index refresh, #66)
             "searchashouses/azureml/components/validate_alerts/src/**",
             "searchashouses/azureml/components/build_pairs/src/**",
-            "searchashouses/azureml/components/build_index/src/**"]
+            "searchashouses/azureml/components/build_index/src/**",
+            # and the re-ranker code (#70)
+            "searchashouses/azureml/components/train_reranker/src/**"]
   workflow_dispatch:
 
 permissions:

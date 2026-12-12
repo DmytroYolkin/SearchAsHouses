@@ -4,19 +4,39 @@ Bundle folder (made by register_bundle, #29):
     matcher/        SentenceTransformer that turns a text into a 384-number vector
     index/          alerts.faiss (alert vectors) + alerts.jsonl (row -> alert reference)
     hazard/         encoder/ + head.pt + hazard_config.json (labels, thresholds)
+    reranker/       optional (#70): cross_encoder/ + reranker_config.json of train_reranker (#69)
     bundle.json     model name, parts, tags (git_commit, verdict_threshold, ...)
 
-The two model parts are plain functions (encode, hazard_probs), so the tests can pass tiny fake
-models and the real ones load only in from_folder().
+The model parts are plain functions (encode, hazard_probs, rerank), so the tests can pass tiny
+fake models and the real ones load only in from_folder().
+
+Re-ranker (#70): FAISS gives the top 20 alerts by matcher cosine; the re-ranker reads the listing
+next to each alert text (cross-encoder) and adds the barcode/brand/model features and the cosine,
+with train_reranker's own code (reranker_model.py), so serving scores exactly like training.
+The candidates come back in re-ranked order with both scores. The verdict still uses the best
+COSINE (top_score): evaluate calibrated the verdict threshold on the cosine, and the re-ranker
+score is on another scale. The re-ranker only changes which alerts are shown first.
 """
 
 import json
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 import faiss
 import numpy as np
+
+HERE = Path(__file__).resolve().parent
+PRIVATE_FIELDS = ("text", "barcodes")  # in the index references for the re-ranker; not returned
+
+
+def add_component_code(*names: str) -> None:
+    """Make pipeline modules importable: copied into the image (Dockerfile) or the repo folders."""
+    for folder in [HERE.parent / "components"] + [  # .parent of / is /, so this works in the image
+            HERE.parent.parent.parent / "azureml" / "components" / name / "src" for name in names]:
+        if folder.is_dir() and str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
 
 
 @dataclass
@@ -31,6 +51,10 @@ class Bundle:
     version: str = "unknown"
     index_folder: Path | None = None  # where reload_index() reads the index again (#66)
     index_info: dict = field(default_factory=dict)  # index_info.json of the last refresh (#66)
+    # (listing text, candidate references, cosines) -> one re-ranker score per candidate (#70)
+    rerank: Callable[[str, list[dict], list[float]], list[float]] | None = None
+    reranker_info: dict | None = None  # base model, weights, depth: for /model-info
+    rerank_depth: int = 20  # FAISS candidates the re-ranker re-orders (as in training)
 
     def reload_index(self) -> dict:
         """Read the index again from index_folder, after the refresh-index CronJob added alerts.
@@ -44,13 +68,32 @@ class Bundle:
         self.references, self.index, self.index_info = references, index, info
         return {"alerts": index.ntotal, **info}
 
-    def candidates(self, text: str, k: int = 20) -> list[dict]:
-        """The k alerts nearest to the text, best first, with their cosine similarity."""
+    def candidates(self, text: str, k: int = 20) -> dict:
+        """The k best alerts for the text: {"candidates", "top_score", "reranked"}.
+
+        Without a re-ranker: the k nearest alerts by cosine (`score`). With one: the top
+        max(k, rerank_depth) by cosine, re-ordered by `rerank_score`, cut to k.
+        top_score = the best cosine of the whole search, also when the re-ranker moved that
+        alert down: the gateway's verdict threshold was calibrated on it.
+        """
+        depth = max(k, self.rerank_depth) if self.rerank else k
         vectors = np.asarray(self.encode([text]), dtype="float32")
         faiss.normalize_L2(vectors)  # unit length: inner product = cosine similarity
-        scores, rows = self.index.search(vectors, min(k, self.index.ntotal))
-        return [{**self.references[row], "score": round(float(score), 4)}
-                for row, score in zip(rows[0], scores[0]) if row >= 0]
+        scores, rows = self.index.search(vectors, min(depth, self.index.ntotal))
+        found = [{**self.references[row], "score": round(float(score), 4)}
+                 for row, score in zip(rows[0], scores[0]) if row >= 0]
+        top_score = found[0]["score"] if found else None
+        reranked = False
+        if self.rerank and found and all(c.get("text") for c in found):
+            # An index without alert texts (bundles before #70) keeps the plain cosine order.
+            values = self.rerank(text, found, [c["score"] for c in found])
+            for candidate, value in zip(found, values):
+                candidate["rerank_score"] = round(float(value), 4)
+            found.sort(key=lambda c: c["rerank_score"], reverse=True)
+            reranked = True
+        shown = [{key: value for key, value in c.items() if key not in PRIVATE_FIELDS}
+                 for c in found[:k]]
+        return {"candidates": shown, "top_score": top_score, "reranked": reranked}
 
     def hazards(self, text: str) -> list[dict]:
         """Every risk type with its probability, threshold and whether it passes the threshold."""
@@ -105,19 +148,53 @@ def load_hazard(folder: Path):
     return hazard_probs, config
 
 
-def from_folder(folder: Path, version: str = "unknown", index_folder: Path | None = None) -> Bundle:
+def rerank_function(model) -> Callable[[str, list[dict], list[float]], list[float]]:
+    """rerank() around a loaded train_reranker model: the same score() as in training (#69).
+
+    The references carry what training read from the validated alerts and the documents: text
+    (the alert text), barcodes, brand and model.
+    """
+    import reranker_model as rm
+
+    def rerank(text: str, alerts: list[dict], cosines: list[float]) -> list[float]:
+        return rm.score(model, text, alerts, [a["text"] for a in alerts], cosines)
+
+    return rerank
+
+
+def load_reranker(folder: Path):
+    """(rerank, info) of the bundle's reranker/ folder (cross_encoder/ + reranker_config.json)."""
+    add_component_code("train_reranker")
+    import reranker_model as rm
+
+    config = json.loads((folder / "reranker_config.json").read_text(encoding="utf-8"))
+    info = {"model": f"{config.get('base_model')}@{str(config.get('base_revision'))[:7]}",
+            "candidates": config.get("candidates", 20), "weights": config.get("weights")}
+    return rerank_function(rm.load(folder)), info
+
+
+def from_folder(folder: Path, version: str = "unknown", index_folder: Path | None = None,
+                rerank_depth: int | None = None) -> Bundle:
     """Load a real bundle folder (needs torch, transformers and sentence-transformers).
 
     index_folder: the FAISS index somewhere else than <bundle>/index, e.g. on a Kubernetes
     PersistentVolume (#51), where the refresh-index CronJob can add new alerts (#66).
+    rerank_depth: candidates the re-ranker re-orders; None = as in training (20), 0 = re-ranker
+    off (plain cosine order, e.g. if it is too slow). A bundle without reranker/ never re-ranks.
     """
     folder = Path(folder)
     index_folder = Path(index_folder) if index_folder else folder / "index"
     hazard_probs, config = load_hazard(folder / "hazard")
     manifest = json.loads((folder / "bundle.json").read_text(encoding="utf-8"))
     index, references, info = read_index(index_folder)
+    rerank, reranker_info = None, None
+    if (folder / "reranker").is_dir() and rerank_depth != 0:
+        rerank, reranker_info = load_reranker(folder / "reranker")
+        reranker_info["candidates"] = rerank_depth or reranker_info["candidates"]
     return Bundle(encode=load_matcher(folder / "matcher"), hazard_probs=hazard_probs,
                   index=index, references=references,
                   labels=config["labels"], thresholds=config["thresholds"],
                   tags=manifest.get("tags", {}), version=version,
-                  index_folder=index_folder, index_info=info)
+                  index_folder=index_folder, index_info=info, rerank=rerank,
+                  reranker_info=reranker_info,
+                  rerank_depth=reranker_info["candidates"] if reranker_info else 20)
