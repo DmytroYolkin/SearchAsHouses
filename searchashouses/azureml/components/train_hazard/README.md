@@ -63,6 +63,8 @@ Save and register (free: storage only), from `searchashouses/`, with mlflow, tor
 python azureml/components/train_hazard/src/hazard_rai.py model --hazard services/models/bundle/hazard --label Chemical --output <folder>
 az ml model create --name hazard-rai --type mlflow_model --path <folder> --tags bundle_version=7 label=Chemical
 ```
+Registered versions: `hazard-rai:1` (torch 2.15.0 pins, refused by the Python 3.10 RAI environment) and `hazard-rai:2` (same `model.pkl`, copied inside the storage account; new conda.yaml), used by `rai_check.yml` and `rai_pipeline.yml`. The upload of the ~490 MB folder took 23 min on the laptop's Wi-Fi.
+
 Check that the RAI constructor accepts it (Azure, costs credit: cpu-cluster about 20 min, ~$0.07):
 ```bash
 az ml job create -f azureml/components/train_hazard/rai_check.yml

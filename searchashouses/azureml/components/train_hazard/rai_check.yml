@@ -45,8 +45,8 @@ jobs:
       task_type: classification
       model_input:
         type: mlflow_model
-        path: azureml:hazard-rai:1
-      model_info: hazard-rai:1
+        path: azureml:hazard-rai:2
+      model_info: hazard-rai:2
       train_dataset: ${{parent.jobs.rai_data.outputs.train}}
       test_dataset: ${{parent.jobs.rai_data.outputs.test_table}}
       target_column_name: target
