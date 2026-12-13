@@ -130,3 +130,14 @@ def test_the_ghcr_push_is_not_on_the_deploy_path():
     steps = push["steps"]
     assert any(s.get("uses", "").startswith("docker/login-action") for s in steps)  # #179
     assert any("docker push" in s.get("run", "") for s in steps)
+
+
+def test_a_production_deploy_refreshes_the_index_after_the_smoke_test():
+    """#216: a new bundle brings its training-time index (#51), so production lost the alerts the
+    weekly refresh had added until the next Friday. deploy.ps1 now runs the refresh job right
+    after a good production smoke test; staging has no alerts-reader Secret (#212)."""
+    refresh = SCRIPT.index("create job --from=cronjob/refresh-index")
+    assert SCRIPT.index("smoke test: the gateway answers with bundle") < refresh
+    guard = SCRIPT.rindex("if (", 0, refresh)
+    assert '$Overlay -eq "production"' in SCRIPT[guard:refresh]
+    assert "wait --for=condition=complete" in SCRIPT[refresh:]
