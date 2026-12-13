@@ -15,7 +15,9 @@
 #      to the PersistentVolume because the bundle version changed (#51).
 #   5. smoke test: POST /screen must answer 200 with this bundle version (production: through the
 #      ingress; staging: through a kubectl port-forward, staging is not on the ingress).
-#   6. production only, unless -NoTag: registry tag stage=production moves to this version
+#   6. production only: run the refresh-index CronJob once as a Job, so the alerts the weekly
+#      refresh added since the bundle was trained are back in the new index (#216).
+#   7. production only, unless -NoTag: registry tag stage=production moves to this version
 #      (production_tag.py, #59): train.yml compares the next bundle with it (the deploy flag).
 #      deploy.yml uses -NoTag and moves the tag in its own job (that job has the Azure login).
 param(
@@ -184,6 +186,21 @@ if ($null -eq $answer) { throw "smoke test: POST /screen did not answer 200" }
 Write-Output ("  verdict {0}, top score {1:N3}, bundle {2}, {3} ms" -f $answer.verdict, $answer.top_score, $answer.bundle_version, $answer.latency_ms)
 if ("$($answer.bundle_version)" -ne $BundleVersion) {
     throw "smoke test: the gateway answers with bundle $($answer.bundle_version), not $BundleVersion"
+}
+# A new bundle brings its training-time index (#51): the alerts the weekly refresh added are gone
+# until the next Friday (#216). Run the refresh job now; it only adds missing alert IDs, so it is
+# safe after every deploy. Production only: staging has no alerts-reader Secret (#212). A failed
+# refresh warns but does not fail the deploy: the new bundle is already live and answering.
+if ($Overlay -eq "production") {
+    $job = "deploy-refresh-$(Get-Date -Format yyyyMMddHHmmss)"
+    Write-Output "== Refresh the index: job $job"
+    kubectl --context $Context -n $Namespace create job --from=cronjob/refresh-index $job
+    if ($LASTEXITCODE -eq 0) {
+        kubectl --context $Context -n $Namespace wait --for=condition=complete "job/$job" --timeout=15m
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output "::warning::index refresh job $job did not complete; run it again by hand: kubectl -n $Namespace create job --from=cronjob/refresh-index <name>"
+    }
 }
 if ($Overlay -eq "production" -and -not $NoTag) {
     Invoke-Native "Tag bundle $BundleVersion as production" {
