@@ -46,6 +46,23 @@ def split_validation(records: list, share: float, seed: int) -> tuple[list, list
     return shuffled[n_val:], shuffled[:n_val]
 
 
+def validation_views(pairs: list[dict], val_ids: set, limit: int = 2000,
+                     seed: int = 42) -> list[dict]:
+    """Listing views (build_pairs train anchors: EN/NL/FR titles and descriptions) of the
+    validation alerts, each text once, at most `limit` (random by seed). They show how the model
+    does on what /screen classifies; the sweep ranks trials on them (#209)."""
+    seen, views = set(), []
+    for pair in pairs:
+        text = pair.get("anchor")
+        if pair.get("alert_id") in val_ids and text and text not in seen:
+            seen.add(text)
+            views.append({"text": text, "alert_id": pair["alert_id"],
+                          "lang": pair.get("lang"), "view": pair.get("view")})
+    if len(views) > limit:
+        views = random.Random(seed).sample(views, limit)
+    return views
+
+
 def pos_weights(targets: list[list[int]]) -> list[float]:
     """Class weight per label for the loss: sqrt(negatives / positives), at most MAX_POS_WEIGHT.
 

@@ -71,6 +71,7 @@ jobs:
     trial: ../components/train_hazard/component.yml
     inputs:
       documents: ${{parent.jobs.pairs.outputs.documents}}
+      pairs: ${{parent.jobs.pairs.outputs.train}}  # listing views for validation (#209)
     search_space:
       epochs:
         type: choice
@@ -86,7 +87,9 @@ jobs:
     sampling_algorithm: random
     objective:
       goal: maximize
-      primary_metric: val_macro_f1  # logged after every epoch
+      # Listing views of the validation alerts (#209): ranking on alert texts picked a trial
+      # that was worse on the test listings (+3.7 vs +7.4 points over TF-IDF, #71's first run).
+      primary_metric: val_views_macro_f1  # logged after every epoch
     early_termination:  # after epoch 2: stop a trial 5% or more below the best one so far
       type: bandit
       evaluation_interval: 1

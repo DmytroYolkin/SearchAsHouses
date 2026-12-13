@@ -2,6 +2,8 @@
 
 Input: the `documents` output of build_pairs (alerts.jsonl: alert_id, text, split, risk_types).
 Only alerts with split == "train" are used; the test alerts stay unseen for evaluate (#27).
+Optional `pairs` (build_pairs train output, #209): the listing views of the validation alerts give
+`val_views_macro_f1` after every epoch, the metric the sweep ranks trials on.
 
 Model: a multilingual sentence encoder (mean of the token vectors) + one linear layer with one
 output per risk type (sigmoid, so an alert can have several). The encoder is mostly frozen: only
@@ -102,9 +104,11 @@ def slug(label: str) -> str:
 
 def log_results(mlflow, metrics: dict, config: dict) -> None:
     """F1 per label, the threshold per label and the other numbers as MLflow metrics, config as
-    a file. val_macro_f1 is not logged again: it was logged after every epoch (#71)."""
+    a file. val_macro_f1 and val_views_macro_f1 are not logged again: they were logged after
+    every epoch (#71, #209)."""
     mlflow.log_metrics({k: float(v) for k, v in metrics.items()
-                        if k not in ("val_per_label_f1", "val_macro_f1")})
+                        if k not in ("val_per_label_f1", "val_macro_f1", "val_views_macro_f1")
+                        and v is not None})
     mlflow.log_metrics({f"f1_{slug(k)}": v for k, v in metrics["val_per_label_f1"].items()})
     mlflow.log_metrics({f"threshold_{slug(k)}": v for k, v in config["thresholds"].items()})
     mlflow.log_dict(config, "hazard_config.json")
@@ -128,6 +132,14 @@ def train(args) -> dict:
     y_train = [hl.encode(r["risk_types"], labels, mapping) for r in train_part]
     y_val = [hl.encode(r["risk_types"], labels, mapping) for r in val_part]
     print(f"{len(train_part)} train / {len(val_part)} validation alerts, {len(labels)} labels")
+    views = []
+    if args.pairs:  # #209: listing views of the validation alerts
+        risk_of = {r["alert_id"]: r["risk_types"] for r in val_part}
+        with (Path(args.pairs) / "pairs.jsonl").open(encoding="utf-8") as f:
+            pairs = [json.loads(line) for line in f if line.strip()]
+        views = hl.validation_views(pairs, set(risk_of), args.max_val_views, args.seed)
+        y_views = [hl.encode(risk_of[v["alert_id"]], labels, mapping) for v in views]
+        print(f"{len(views)} listing views of the validation alerts")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_name, revision=args.model_revision)
     encoder = AutoModel.from_pretrained(args.model_name, revision=args.model_revision)
@@ -162,16 +174,24 @@ def train(args) -> dict:
         probs = predict(model, tokenizer, [r["text"] for r in val_part], args.max_length)
         thresholds = hl.choose_thresholds(probs, y_val)
         result = hl.scores(probs, y_val, thresholds, labels)
+        view_f1 = None
+        if views:  # the saved thresholds (tuned on the alert texts) on listing views (#209)
+            view_probs = predict(model, tokenizer, [v["text"] for v in views], args.max_length)
+            view_f1 = hl.scores(view_probs, y_views, thresholds, labels)["macro_f1"]
         print(f"epoch {epoch}: train loss {total / steps:.4f}, val macro-F1 "
-              f"{result['macro_f1']:.4f} ({time.time() - started:.0f} s)")
+              f"{result['macro_f1']:.4f}, on listing views "
+              f"{'n/a' if view_f1 is None else f'{view_f1:.4f}'} ({time.time() - started:.0f} s)")
         if mlflow:
             mlflow.log_metric("train_loss", total / steps, step=epoch)
             mlflow.log_metric("val_macro_f1", result["macro_f1"], step=epoch)
+            if view_f1 is not None:
+                mlflow.log_metric("val_views_macro_f1", view_f1, step=epoch)
 
     at_half = hl.scores(probs, y_val, [hl.DEFAULT_THRESHOLD] * len(labels), labels)
     metrics = {"val_macro_f1": result["macro_f1"], "val_macro_f1_at_0_5": at_half["macro_f1"],
                "val_per_label_f1": result["per_label_f1"], "train_alerts": len(train_part),
                "val_alerts": len(val_part), "labels": len(labels),
+               "val_views": len(views), "val_views_macro_f1": view_f1,
                "train_seconds": round(time.time() - started)}
 
     out = Path(args.output)
@@ -193,6 +213,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--documents", required=True, help="build_pairs documents folder")
     parser.add_argument("--output", required=True, help="folder for the trained model")
+    parser.add_argument("--pairs", default=None,
+                        help="build_pairs train folder: listing views for validation (#209)")
+    parser.add_argument("--max-val-views", type=int, default=2000)
     parser.add_argument("--model-name", default=BASE_MODEL)
     parser.add_argument("--model-revision", default=BASE_REVISION)
     parser.add_argument("--epochs", type=int, default=4)

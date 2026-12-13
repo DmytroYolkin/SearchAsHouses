@@ -13,7 +13,7 @@ Trains the multilingual multi-label hazard classifier: it reads a product text a
 - **Class weights:** `pos_weight = sqrt(negatives / positives)`, capped at 30, so rare risk types are not ignored.
 - **Thresholds:** for every label, the threshold (0.05 to 0.95) with the best F1 on the validation part. With fewer than 5 validation positives it stays 0.5.
 - **Why a random validation split:** a time-based one (newest 15%) was tried in #25: it held back exactly the alerts closest to the test period and left too few rare positives, and test macro-F1 dropped (0.553 -> 0.470).
-- **MLflow (in Azure ML):** the settings as parameters, `train_loss` and `val_macro_f1` per epoch (validation thresholds tuned after every epoch, so the sweep can stop weak trials early, #71), `val_macro_f1_at_0_5`, `f1_<label>` and `threshold_<label>` as metrics, and `hazard_config.json` as a file.
+- **MLflow (in Azure ML):** the settings as parameters, `train_loss` and `val_macro_f1` per epoch (validation thresholds tuned after every epoch, so the sweep can stop weak trials early, #71), and with the optional input `pairs` (build_pairs train output) `val_views_macro_f1` per epoch: the saved thresholds on up to 2,000 listing views (EN/NL/FR anchors) of the validation alerts, the metric the sweep ranks on (#209), `val_macro_f1_at_0_5`, `f1_<label>` and `threshold_<label>` as metrics, and `hazard_config.json` as a file.
 
 ## Files
 | File | What |

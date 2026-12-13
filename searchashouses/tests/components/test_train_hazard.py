@@ -126,8 +126,11 @@ def test_pipeline_sweeps_train_hazard_within_the_quota():
     assert set(sweep["search_space"]) <= set(component["inputs"])
     assert sweep["limits"]["max_concurrent_trials"] == 1
     assert sweep["limits"]["max_total_trials"] <= 8
-    assert sweep["objective"] == {"goal": "maximize", "primary_metric": "val_macro_f1"}
-    assert 'log_metric("val_macro_f1"' in source  # early termination needs it per epoch
+    # #209: ranked on the listing views of the validation alerts, logged per epoch
+    assert sweep["objective"] == {"goal": "maximize", "primary_metric": "val_views_macro_f1"}
+    assert 'log_metric("val_views_macro_f1"' in source  # early termination needs it per epoch
+    assert sweep["inputs"]["pairs"] == "${{parent.jobs.pairs.outputs.train}}"
+    assert component["inputs"]["pairs"]["optional"] is True
     for step in ("evaluate", "register"):  # the best trial's model goes on
         assert pipeline["jobs"][step]["inputs"]["hazard"] == "${{parent.jobs.hazard.outputs.model}}"
 
@@ -141,3 +144,18 @@ def test_sweep_sampling_algorithm_is_sent_as_a_plain_name():
     pipeline = load_job(PROJECT / "azureml" / "pipelines" / "train_pipeline.yml")
     rest = pipeline.jobs["hazard"]._to_rest_object()
     assert rest["sampling_algorithm"] in ("random", "grid", "bayesian")
+
+
+def test_validation_views_are_listing_texts_of_validation_alerts_only():
+    """#209: the sweep's metric uses the build_pairs anchors of the validation alerts."""
+    pairs = [{"anchor": "Lego set 123", "alert_id": "V1", "lang": "en", "view": "title"},
+             {"anchor": "Lego set 123", "alert_id": "V1", "lang": "en", "view": "title"},
+             {"anchor": "Bouwset van Lego", "alert_id": "V1", "lang": "nl", "view": "title"},
+             {"anchor": "Phone charger", "alert_id": "T1", "lang": "en", "view": "title"},
+             {"anchor": "", "alert_id": "V2", "lang": "en", "view": "description"}]
+    views = hl.validation_views(pairs, {"V1", "V2"})
+    assert [(v["text"], v["lang"]) for v in views] == [("Lego set 123", "en"),
+                                                        ("Bouwset van Lego", "nl")]
+    many = [{"anchor": f"text {i}", "alert_id": "V1"} for i in range(50)]
+    sample = hl.validation_views(many, {"V1"}, limit=10, seed=1)
+    assert len(sample) == 10 and sample == hl.validation_views(many, {"V1"}, limit=10, seed=1)

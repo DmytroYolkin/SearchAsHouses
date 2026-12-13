@@ -13,6 +13,10 @@ inputs:
   documents:
     type: uri_folder
     description: documents output of build_pairs (alerts.jsonl with text, split, risk_types)
+  pairs:
+    type: uri_folder
+    optional: true
+    description: train output of build_pairs; listing views of the validation alerts (#209)
   epochs:
     type: integer
     default: 4
@@ -42,6 +46,7 @@ environment: azureml:train-cpu:1
 command: >-
   python train_hazard.py
   --documents ${{inputs.documents}}
+  $[[--pairs ${{inputs.pairs}}]]
   --epochs ${{inputs.epochs}}
   --unfreeze-layers ${{inputs.unfreeze_layers}}
   --lr ${{inputs.lr}}
