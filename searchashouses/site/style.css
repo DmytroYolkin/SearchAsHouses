@@ -26,7 +26,7 @@ nav a:hover, nav a.active { color: var(--navy); background: #e8eef7; }
 .hero .notice { font-size: 13.5px; color: #aebfd6; border-left: 3px solid var(--accent); padding-left: 10px; margin-top: 18px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-top: 30px; }
 .kpi { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 6px; padding: 12px 14px; }
-.kpi b { display: block; font-size: 24px; color: #fff; }
+.kpi b { display: block; font-size: 22px; color: #fff; white-space: nowrap; }
 .kpi span { font-size: 12.5px; color: #c4d2e6; }
 
 main section { padding: 44px 0 12px; }
