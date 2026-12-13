@@ -5,7 +5,9 @@
 #   1. download the bundle into services/models/bundle/ (fetch_bundle.py, needs an Azure login)
 #   2. build the models image = base image + bundle (Dockerfile.bundle), tag bundle-<version>.
 #      Without -BaseImage: the newest base image images.yml pushed from main (#170).
-#   3. push it to GHCR (-Push, needs docker login ghcr.io) and import it into k3d (no 2.6 GB pull)
+#   3. import it into k3d (no 2.6 GB pull); -Push also pushes it to GHCR first (needs docker
+#      login ghcr.io). deploy.yml does not use -Push: its push-image job uploads it after
+#      production, because a 1.5 GB layer takes ~70 min on the laptop's upload (#214).
 #   4. kustomize: a generated overlay k8s/.deploy/<overlay>/ (git-ignored) = k8s/overlays/<overlay>
 #      (staging or production, #60) with that image and the newest gateway and llm-guard images
 #      from GHCR (#181; the k3d nodes pull them, the packages are public), then kubectl apply -k
