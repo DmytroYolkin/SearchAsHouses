@@ -138,7 +138,7 @@ Full training pipeline with translations (sad_eagle_phvcq6pm50, bundle 4, 2026-1
 Previous full run (boring_double_cqnhv19rtq, bundle 2, English test views only): matcher recall@10 0.926 (title 0.986, description 0.865), precision 0.904, 0.0 false flags per 1,000 at threshold 0.632 (sample matcher in bundle 1: 0.906 / 0.878 / 3.5); matcher validation recall@10 0.756 -> 0.883; BM25 0.937 / 0.732 / 85; code_match 0.272 / 1.0 / 0; hazard macro-F1 0.553 vs TF-IDF + LR 0.510 (+4.3, 95% interval -1.1 to +9.6); deploy flag 1 (no production). Hand-written recall: not yet (#34, #35)
 
 ## Azure credit
-EUR 66.46 left of the EUR 82 budget: EUR 15.54 spent (budget searchashouses-90, checked 2026-12-13; Cost Management lags about a day)
+SearchAsHouses (rg-searchashouses) cost EUR 8.07 from 2026-11-01 to 2026-12-13: cluster nodes Dv3 3.92, workspace ACR 2.64, node disks 0.72, Edsv4 (environment builds) 0.26, IP + load balancer 0.27, blob 0.15, Azure OpenAI 0.12 (Cost Management query by resource group). The budget searchashouses-90 covers the whole subscription (other course resource groups too: labo1-mlops ACR 6.37, rg-penumbra 2.29): EUR 16.73 spent, EUR 65.27 of EUR 82 left
 
 ## Open bugs and risks
 
