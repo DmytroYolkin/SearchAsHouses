@@ -114,3 +114,19 @@ def test_staging_does_not_run_the_weekly_index_refresh():
     assert len(cronjob) == 1
     assert yaml.safe_load(cronjob[0]["patch"])["spec"]["suspend"] is True
     assert "CronJob" not in str(production.get("patches", []))  # production refreshes
+
+
+def test_the_ghcr_push_is_not_on_the_deploy_path():
+    """#214: a 1.5 GB bundle layer took ~70 min to upload and staging hit its 60-minute limit.
+    The cluster imports the image with k3d and never pulls bundle-<v>, so the push runs last,
+    in its own job with its own limit."""
+    jobs = WORKFLOW["jobs"]
+    staging_run = " ".join(s.get("run", "") for s in jobs["staging"]["steps"])
+    assert "deploy.ps1" in staging_run and "-Push" not in staging_run
+    push = jobs["push-image"]
+    assert push["needs"] == "production"
+    assert push["runs-on"] == ["self-hosted", "k8s"]  # the image only exists in the laptop's Docker
+    assert push["timeout-minutes"] >= 120
+    steps = push["steps"]
+    assert any(s.get("uses", "").startswith("docker/login-action") for s in steps)  # #179
+    assert any("docker push" in s.get("run", "") for s in steps)

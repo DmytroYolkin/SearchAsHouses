@@ -89,9 +89,11 @@ jobs:
 
       - name: Deploy to staging and smoke test
         id: deploy
+        # No -Push here (#214): the cluster gets the image through `k3d image import`, so the
+        # upload to GHCR runs last, in the push-image job.
         run: |
           $base = if ($env:BASE_TAG) { "ghcr.io/dmytroyolkin/searchashouses-models:$env:BASE_TAG" } else { "" }
-          ./k8s/deploy.ps1 -Overlay staging -BundleVersion $env:BUNDLE_VERSION -BaseImage $base -Push
+          ./k8s/deploy.ps1 -Overlay staging -BundleVersion $env:BUNDLE_VERSION -BaseImage $base
 
       - name: Run summary
         if: always()
@@ -156,3 +158,27 @@ jobs:
         run: |
           python services/models/production_tag.py --set "$BUNDLE_VERSION"
           echo "Bundle $BUNDLE_VERSION is tagged stage=production." >> "$GITHUB_STEP_SUMMARY"
+
+  push-image:
+    # The GHCR copy of bundle-<v> is the record of what was deployed; no cluster pulls it. A
+    # bundle with the re-ranker has a 1.5 GB layer, ~70 min on the laptop's upload (#214): it runs
+    # after production, with its own limit, so nobody waits for it and a slow upload cannot stop
+    # a deploy. On the laptop runner, because the image only exists in the laptop's Docker.
+    needs: production
+    runs-on: [self-hosted, k8s]
+    timeout-minutes: 150
+    steps:
+      - name: Log in to GHCR (logs out again at the end of the job)
+        uses: docker/login-action@v4 # not a PowerShell pipe: BOM (#179)
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the bundle image to GHCR
+        shell: powershell
+        run: |
+          $image = "ghcr.io/dmytroyolkin/searchashouses-models:bundle-$env:BUNDLE_VERSION"
+          docker push -q $image
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Pushed $image to GHCR." | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
