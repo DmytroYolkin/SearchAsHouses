@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; frame-ancestors 'none'">
+<meta name="description" content="SearchAsHouses: screening marketplace listings against EU Safety Gate alerts for human review. MLOps project, Howest MCT.">
+<title>SearchAsHouses · Listing screening against EU Safety Gate alerts</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="band"><div class="wrap">Howest MCT · MLOps home project · Dmytro Yolkin · data as of 13 December 2026</div></div>
+<header class="top"><div class="wrap">
+  <a class="brand" href="#overview">SearchAs<span>Houses</span></a>
+  <nav aria-label="Sections">
+    <a href="#architecture">Architecture</a><a href="#api">API</a><a href="#pipelines">Pipelines</a>
+    <a href="#dashboards">Dashboards</a><a href="#guardrails">Guardrails</a><a href="#rai">Responsible AI</a>
+    <a href="#logs">Logs</a><a href="#versions">Versions</a>
+  </nav>
+</div></header>
+
+<div class="hero" id="overview"><div class="wrap">
+  <h1>Screening marketplace listings against EU Safety Gate alerts</h1>
+  <p>SearchAsHouses reads a product listing of BelBazaar (a fictional Belgian marketplace, listings in Dutch, French and English) and shows the compliance officer the EU Safety Gate alerts it most resembles, the likely hazard and a short review note.</p>
+  <p>It never decides that a product is dangerous, never removes a listing and never gives a legal conclusion. A person decides.</p>
+  <div class="kpis">
+    <div class="kpi"><b>Bundle 11</b><span>in production since 13 Dec</span></div>
+    <div class="kpi"><b>12,451</b><span>alerts in the search index</span></div>
+    <div class="kpi"><b>0.90</b><span>recall@10, EN/NL/FR test views</span></div>
+    <div class="kpi"><b>0.87</b><span>recall@1 after re-ranking</span></div>
+    <div class="kpi"><b>789 ms</b><span>/screen p95 (target 2 s)</span></div>
+    <div class="kpi"><b>33 / 33</b><span>guardrail attacks caught</span></div>
+    <div class="kpi"><b>EUR 8.07</b><span>Azure spent in total</span></div>
+  </div>
+  <p class="notice">BelBazaar is fictional. This project is not affiliated with or endorsed by the European Commission. The live services run on a local Kubernetes cluster; this site shows their measured results.</p>
+</div></div>
+
+<main class="wrap">
+<section id="architecture">
+  <h2>Architecture</h2>
+  <p class="lead">Three processes. Only training runs in Azure; serving runs on a local Kubernetes cluster (k3d). Only three parts learn weights: the hazard classifier, the matcher and the re-ranker.</p>
+  <div class="grid2">
+    <div class="card process">
+      <h3>1 · Training in Azure Machine Learning</h3>
+      <div class="flow">
+        <span class="step">validate_alerts</span><span class="arrow">→</span><span class="step">translate_nl_fr<br><small>parallel job</small></span><span class="arrow">→</span><span class="step">build_pairs</span><span class="arrow">→</span>
+        <span class="step ml">train_hazard<br><small>sweep, 4 trials</small></span><span class="step ml">train_matcher</span><span class="arrow">→</span><span class="step">build_index<br><small>FAISS</small></span><span class="arrow">→</span>
+        <span class="step ml">train_reranker</span><span class="arrow">→</span><span class="step">evaluate<br><small>deploy flag</small></span><span class="arrow">→</span><span class="step">register_bundle</span>
+      </div>
+      <p>Started by <code>train.yml</code> on a push of component code, or by the monthly Azure ML schedule. Every bundle is tagged with its data versions, git commit and metrics. Ten components, one CPU cluster that scales to zero.</p>
+    </div>
+    <div class="card process p2">
+      <h3>2 · Inference on local Kubernetes</h3>
+      <div class="flow">
+        <span class="step">BelBazaar backend</span><span class="arrow">→</span><span class="step">Traefik ingress</span><span class="arrow">→</span><span class="step ml">gateway<br><small>FastAPI</small></span><span class="arrow">→</span>
+        <span class="step ml">models<br><small>hazard · matcher · re-ranker</small></span><span class="step ml">llm-guard<br><small>8 guardrails</small></span><span class="step">postgres<br><small>StatefulSet</small></span>
+      </div>
+      <p>Staging and production namespaces, the second behind a required reviewer. The FAISS index lives on a PersistentVolume. The review note comes from Azure OpenAI gpt-4.1-mini and passes 8 guardrails.</p>
+    </div>
+    <div class="card process p3">
+      <h3>3 · Weekly index refresh</h3>
+      <div class="flow">
+        <span class="step">Safety Gate weekly XML</span><span class="arrow">→</span><span class="step">ingest.yml<br><small>Fridays 18:00 UTC</small></span><span class="arrow">→</span><span class="step">data asset vN+1</span><span class="arrow">→</span><span class="step ml">refresh-index CronJob<br><small>Fridays 20:00 UTC</small></span>
+      </div>
+      <p>New alerts are encoded with the existing matcher and appended to the index. No retraining: models change only through process 1.</p>
+    </div>
+    <div class="card process">
+      <h3>Feedback loop</h3>
+      <div class="flow">
+        <span class="step">officer decision</span><span class="arrow">→</span><span class="step">POST /feedback</span><span class="arrow">→</span><span class="step">postgres</span><span class="arrow">→</span><span class="step">officer_feedback data asset</span><span class="arrow">→</span><span class="step">evaluate</span>
+      </div>
+      <p>Officer precision and missed matches are measured on every training run. No listing text is stored, so decisions are measured, not trained on.</p>
+    </div>
+  </div>
+  <h3>Data and models</h3>
+  <table>
+    <tr><th>Part</th><th>What</th><th>Size / version</th></tr>
+    <tr><td>Safety Gate alerts</td><td>Official weekly report XML (CC0), cleaned by validate_alerts</td><td>12,451 alerts, data asset v3</td></tr>
+    <tr><td>ABO listings</td><td>Amazon Berkeley Objects (CC BY 4.0): hard negatives and normal listings</td><td>147,702 listings, v1</td></tr>
+    <tr><td>Translations</td><td>Helsinki-NLP opus-mt EN→NL/FR as an Azure ML parallel job</td><td>3,636 alerts, 30% share</td></tr>
+    <tr><td>Hand-written test set</td><td>25 Dutch + 25 French seller-style listings</td><td>recall@10 50/50</td></tr>
+    <tr><td>Matcher</td><td>paraphrase-multilingual-MiniLM-L12-v2, fine-tuned with MultipleNegativesRankingLoss</td><td><a href="https://huggingface.co/dmytroyolkin/searchashouses-matcher">on Hugging Face</a></td></tr>
+    <tr><td>Hazard classifier</td><td>Same encoder + multi-label head, 16 risk types, sweep over epochs/layers/lr</td><td>bundle 11</td></tr>
+    <tr><td>Re-ranker</td><td>Cross-encoder mmarco-mMiniLMv2 + barcode/brand/model + cosine</td><td>recall@1 0.79 → 0.87</td></tr>
+  </table>
+</section>
+
+<section id="api">
+  <h2>API for BelBazaar</h2>
+  <p class="lead">The gateway is a FastAPI service. BelBazaar's backend calls it when a seller publishes or edits a listing; the officer works in the review page. Every answer carries the bundle version so a flag can be traced to the model and data that made it.</p>
+  <table>
+    <tr><th>Endpoint</th><th>Purpose</th><th>Answer</th></tr>
+    <tr><td><span class="badge post">POST</span> <code>/screen</code></td><td>Screen one listing (title, description, brand, language, include_note)</td><td>verdict possible_match / no_match, top 5 alerts, hazards, note, screening_id</td></tr>
+    <tr><td><span class="badge post">POST</span> <code>/feedback</code></td><td>Store the officer's decision on a screening</td><td>201; 404 unknown screening; 422 alert not shown</td></tr>
+    <tr><td><span class="badge get">GET</span> <code>/health</code></td><td>Probes and monitoring</td><td>ok / degraded per service</td></tr>
+    <tr><td><span class="badge get">GET</span> <code>/model-info</code></td><td>Bundle tags, labels, index size, re-ranker, guardrail counts</td><td>JSON</td></tr>
+    <tr><td><span class="badge get">GET</span> <code>/officer</code></td><td>Review page: listing, alerts and note side by side, decision buttons</td><td>HTML (strict CSP)</td></tr>
+  </table>
+  <div class="grid2">
+    <div>
+      <h3>Request</h3>
+<pre>curl -X POST http://localhost:8080/screen \
+  -H "Content-Type: application/json" \
+  -d '{"listing_id": "BB-1001",
+       "title": "Houten xylofoon voor peuters met stokje",
+       "brand": "Flying Tiger", "language": "nl",
+       "description": "Xylofoon met 8 gekleurde metalen
+          toetsen op een houten frame ...",
+       "include_note": true}'</pre>
+      <h3>Integration</h3>
+      <p>BelBazaar keeps its own listing flow: a <code>possible_match</code> puts the listing in the officer queue, <code>no_match</code> lets it pass. The API is stateless apart from the screening record, so it can sit behind a message queue or be called synchronously. A Python client, a Postman collection and the OpenAPI schema at <code>/docs</code> come with the repo.</p>
+    </div>
+    <div>
+      <h3>Response (real, production bundle 11, shortened)</h3>
+<pre>{
+  "verdict": "possible_match",
+  "top_score": 0.6951, "verdict_threshold": 0.5761,
+  "candidates": [{
+    "alert_id": "SR/03331/26", "score": 0.6951,
+    "rerank_score": -5.7067, "category": "Toys",
+    "risk_types": ["Choking"],
+    "brand": "Flying Tiger Copenhagen",
+    "name": "Xylophone", "model": "3033045" }, ...],
+  "hazards": [{"risk_type": "Choking", "score": 0.8388}],
+  "note": {
+    "summary": "Possible match: The wooden xylophone listing
+      resembles an alert ... with small detachable parts.",
+    "cited_alerts": ["SR/03331/26"],
+    "suggested_action": "review" },
+  "note_source": "llm",
+  "guardrails": {"g2_flagged": false, "fallback_reason": null}
+}</pre>
+    </div>
+  </div>
+  <div class="grid2">
+    <figure class="shot"><img src="img/84-gateway-docs.jpg" alt="OpenAPI page of the gateway" loading="lazy"><figcaption>OpenAPI documentation generated by FastAPI.</figcaption></figure>
+    <figure class="shot"><img src="img/81-officer-page-screened.jpg" alt="Officer review page" loading="lazy"><figcaption>Officer review page: listing, matched alerts and the guarded LLM note; the decision goes to /feedback.</figcaption></figure>
+  </div>
+</section>
+
+<section id="pipelines">
+  <h2>Pipelines and automation</h2>
+  <p class="lead">GitHub Actions drives everything: tests, images, data, training and deployment. Azure is reached with OIDC (no stored secret); the local cluster through a self-hosted runner that is only online while deploying.</p>
+  <table>
+    <tr><th>Workflow</th><th>Trigger</th><th>What it does</th><th>Example run</th></tr>
+    <tr><td><code>ci.yml</code></td><td>every PR, push to main</td><td>ruff + pytest (355 tests incl. 33 guardrail attacks); required for merge</td><td><a href="https://github.com/DmytroYolkin/SearchAsHouses/actions/runs/49123928833">run</a> <span class="badge ok">success</span></td></tr>
+    <tr><td><code>images.yml</code></td><td>PR / push on services</td><td>builds gateway, models, llm-guard; pushes to GHCR on main</td><td><a href="https://github.com/DmytroYolkin/SearchAsHouses/actions/runs/48980242690">run</a> <span class="badge ok">success</span></td></tr>
+    <tr><td><code>ingest.yml</code></td><td>Fridays 18:00 UTC</td><td>pulls new Safety Gate alerts, registers the next data asset version</td><td><a href="https://github.com/DmytroYolkin/SearchAsHouses/actions/runs/48955191188">run</a> <span class="badge ok">+104 alerts</span></td></tr>
+    <tr><td><code>train.yml</code></td><td>push of component code, manual</td><td>registers components, submits the Azure ML pipeline, waits, writes metrics, starts deploy if the flag is true</td><td><a href="https://github.com/DmytroYolkin/SearchAsHouses/actions/runs/49047013969">run</a> <span class="badge ok">bundle 11</span></td></tr>
+    <tr><td><code>deploy.yml</code></td><td>train.yml or manual</td><td>staging → approved production → registry tag → GHCR push</td><td><a href="https://github.com/DmytroYolkin/SearchAsHouses/actions/runs/49113038881">run</a> <span class="badge ok">success</span></td></tr>
+    <tr><td><code>monitor.yml</code></td><td>Mondays 07:00 UTC</td><td>drift and guardrail rate from postgres; opens an issue on an alarm</td><td><a href="https://github.com/DmytroYolkin/SearchAsHouses/actions/runs/48615805157">run</a> <span class="badge warn">test alarm</span></td></tr>
+    <tr><td>Azure ML schedule</td><td>1st of the month</td><td>retrains on the newest alerts version</td><td>first run 2027-01-01</td></tr>
+  </table>
+  <h3>Version control of data, code and models</h3>
+  <p>Data assets are versioned (alerts v1–v3, listings, photos, hand-written tests, officer feedback). Components are registered with the short commit as version. A bundle (matcher + index + hazard + re-ranker + metrics) carries tags for its data versions and git commit; the registry tag <code>stage=production</code> marks what runs in the cluster, and the next training run must beat it on the same test set before it can deploy.</p>
+  <div class="grid2">
+    <figure class="shot"><img src="img/70-train-pipeline.jpg" alt="Azure ML training pipeline graph" loading="lazy"><figcaption>Azure ML pipeline of bundle 11: translation and the hazard sweep feed the index, re-ranker, evaluate and register steps.</figcaption></figure>
+    <figure class="shot"><img src="img/68-deploy-run-graph.jpg" alt="deploy.yml run graph" loading="lazy"><figcaption>deploy.yml for bundle 11: staging, production after approval, registry tag and GHCR push.</figcaption></figure>
+    <figure class="shot"><img src="img/86-train-run.jpg" alt="train.yml run" loading="lazy"><figcaption>train.yml run that produced bundle 11 (3 h 8 min including the 4-trial sweep).</figcaption></figure>
+    <figure class="shot"><img src="img/16-data-assets.jpg" alt="Azure ML data assets" loading="lazy"><figcaption>Versioned data assets in the workspace.</figcaption></figure>
+  </div>
+</section>
+
+<section id="dashboards">
+  <h2>Dashboards</h2>
+  <p class="lead">Measured results from the evaluate step, the cluster and Cost Management. Hover a bar for its value; "Show data" opens the table.</p>
+  <div class="grid2">
+    <figure data-chart="recallLang"></figure>
+    <figure data-chart="matcherBm25"></figure>
+    <figure data-chart="hazard"></figure>
+    <figure data-chart="reranker"></figure>
+    <figure data-chart="sweep"></figure>
+    <figure data-chart="latency"></figure>
+    <figure data-chart="country"></figure>
+    <figure data-chart="cost"></figure>
+  </div>
+  <h3>Targets</h3>
+  <table>
+    <tr><th>Target</th><th>Result</th><th></th></tr>
+    <tr><td>recall@10 ≥ 0.80 on translated listings</td><td>NL 0.877, FR 0.854</td><td><span class="badge ok">met</span></td></tr>
+    <tr><td>recall@10 ≥ 0.60 on hand-written listings</td><td>1.00 (50 of 50)</td><td><span class="badge ok">met</span></td></tr>
+    <tr><td>precision at the verdict threshold ≥ 0.70</td><td>0.889</td><td><span class="badge ok">met</span></td></tr>
+    <tr><td>≤ 20 false flags per 1,000 normal listings</td><td>1.0</td><td><span class="badge ok">met</span></td></tr>
+    <tr><td>language gap ≤ 10 points</td><td>5.1 points</td><td><span class="badge ok">met</span></td></tr>
+    <tr><td>hazard macro-F1 ≥ TF-IDF + 5 on listing views</td><td>bundle 7 +7.4 (CI +2.3 to +11.6); bundle 11 +5.2 (CI −1.6 to +9.6)</td><td><span class="badge ok">met</span> <span class="badge warn">one test period</span></td></tr>
+    <tr><td>guardrail test set 100% caught, 0 invented references</td><td>33 / 33, 0</td><td><span class="badge ok">met</span></td></tr>
+    <tr><td>/screen p95 &lt; 2 s without the note</td><td>789 ms with the re-ranker</td><td><span class="badge ok">met</span></td></tr>
+  </table>
+  <div class="grid2">
+    <div><h3>Search index growth</h3><table id="index-table"><tr><th>Date</th><th>Alerts</th><th>Source</th></tr></table></div>
+    <figure class="shot"><h3>Evaluate metrics in Azure ML</h3><img src="img/28-evaluate-metrics.jpg" alt="Evaluate metrics in Azure ML studio" loading="lazy"><figcaption>hazard_views_* metrics of bundle 11 logged to MLflow.</figcaption></figure>
+  </div>
+</section>
+
+<section id="guardrails">
+  <h2>Guardrails on the review note</h2>
+  <p class="lead">Listings are seller text and can hide instructions. The LLM only writes a note; eight guardrails decide whether that note may be shown, and the template note (G7) takes over on any failure.</p>
+  <div class="grid2">
+    <table>
+      <tr><th></th><th>Guardrail</th><th>How</th></tr>
+      <tr><td>G1</td><td>Input cleaning</td><td>HTML, hidden characters, e-mails and phone numbers removed</td></tr>
+      <tr><td>G2</td><td>Injection detector</td><td>EN/NL/FR rules + DeBERTa classifier at 0.99</td></tr>
+      <tr><td>G3</td><td>Data fencing</td><td>listing and alert text escaped inside one &lt;data&gt; block</td></tr>
+      <tr><td>G4</td><td>Output schema</td><td>strict JSON schema, suggested_action only "review"</td></tr>
+      <tr><td>G5</td><td>Citation check</td><td>every cited reference must be a retrieved alert</td></tr>
+      <tr><td>G6</td><td>Wording check</td><td>no legal conclusions or certainty; "possible match" required</td></tr>
+      <tr><td>G7</td><td>Fallback</td><td>template note from model facts only</td></tr>
+      <tr><td>G8</td><td>Logging</td><td>guardrail_events table, listing ID only</td></tr>
+    </table>
+    <figure data-chart="attacks"></figure>
+  </div>
+</section>
+
+<section id="rai">
+  <h2>Responsible AI</h2>
+  <p class="lead">The system flags, a person decides. Fairness is checked per language and origin country, and the hazard classifier has an Azure ML Responsible AI dashboard with an own scorecard.</p>
+  <div class="grid2">
+    <figure data-chart="rai"></figure>
+    <figure class="shot"><img src="img/74-rai-dashboard-error-tree.jpg" alt="Responsible AI dashboard error tree" loading="lazy"><figcaption>RAI dashboard error tree. Weakest cohort: clothing and textiles (chemical risk comes from lab tests, not from the text).</figcaption></figure>
+  </div>
+  <div class="card">
+    <h3>Principles in the design</h3>
+    <ul>
+      <li><b>Human in control:</b> verdicts are "possible match"/"no match"; suggested action is always "review"; no automatic removal.</li>
+      <li><b>Transparency:</b> each answer shows the alerts, scores, bundle and re-ranker version; the model card on Hugging Face states intended use and limits.</li>
+      <li><b>Privacy:</b> e-mails and phone numbers removed before the LLM; the database keeps no listing or note text.</li>
+      <li><b>Fairness:</b> language gap 5.1 points; origin-country gaps explained by product type (one Spanish perfume maker).</li>
+      <li><b>Limits:</b> one test period of 295 alerts; NL/FR training views are machine translations; images are not compared.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="logs">
+  <h2>Logs from the cluster</h2>
+  <p class="lead">Real outputs captured on 13 December 2026 (production bundle 11), shortened.</p>
+  <div class="grid2">
+    <div><h3>Pods (kubectl get pods)</h3>
+<pre>NAMESPACE               NAME                      READY  STATUS
+searchashouses          gateway-8cc987778-ps7rc   1/1    Running
+searchashouses          llm-guard-c54857487-lkxq4 1/1    Running
+searchashouses          models-6fb48c4cd-bqhq5    1/1    Running
+searchashouses          postgres-0                1/1    Running
+searchashouses          manual-5-gctvq            0/1    Completed
+searchashouses-staging  gateway-79f67f5fbf-zs4xc  1/1    Running
+searchashouses-staging  llm-guard-c54857487-jsfw5 1/1    Running
+searchashouses-staging  models-6d779ddff8-2rbrc   1/1    Running
+searchashouses-staging  postgres-0                1/1    Running</pre></div>
+    <div><h3>Guardrail events (postgres, G8)</h3>
+<pre> guardrail |                   action                   | count
+-----------+--------------------------------------------+-------
+ G1        | cleaned: phones 1                          |     1
+ G2        | template note: rule:ignore_instructions_nl |     1
+ G7        | template note (LLM error: URLError)        |     5</pre>
+    <p class="note">The five G7 events came right after a laptop restart, before the network was back: the template note took over, as designed.</p></div>
+    <div><h3>Index refresh CronJob</h3>
+<pre>NAME            SCHEDULE    SUSPEND  LAST SCHEDULE
+refresh-index   0 20 * * 5  False    42h
+
+NAME                     STATUS    COMPLETIONS  DURATION
+job.batch/manual-4       Complete  1/1          2m31s
+job.batch/manual-5       Complete  1/1          96s
+job.batch/refresh-index  Failed    0/1          (DNS after restart)</pre></div>
+    <div><h3>Latency test (tests/client/latency.py)</h3>
+<pre>client round trip  n=200  p50= 687.7 ms  p95= 788.9 ms
+gateway latency_ms n=200  p50= 675.0 ms  p95= 761.0 ms
+target p95 &lt; 2000 ms: met (789 ms)</pre>
+    <h3>/model-info (excerpt)</h3>
+<pre>"bundle_version": "11", "alerts": 12451,
+"index": {"refreshed_at": "2026-12-13T14:04:13+00:00",
+          "source": "safetygate/2026-12-12", "added": 316},
+"reranker": {"model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1@1427fd6"}</pre></div>
+  </div>
+</section>
+
+<section id="versions">
+  <h2>Model versions</h2>
+  <p class="lead">Registered bundles of <code>searchashouses-bundle</code> (selection). A new bundle deploys only when it beats production on the same test set.</p>
+  <table id="bundle-table"><tr><th>Bundle</th><th>Date</th><th>Commit</th><th>What changed</th><th>recall@10</th><th>Deploy</th></tr></table>
+  <div class="grid2">
+    <figure class="shot"><img src="img/71-first-sweep-trials.jpg" alt="First sweep pipeline run" loading="lazy"><figcaption>First sweep run: evaluate failed on an MLflow Etag conflict (bug #207, fixed), so no bundle was registered.</figcaption></figure>
+    <figure class="shot"><img src="img/75-hf-model-page.jpg" alt="Matcher model card on Hugging Face" loading="lazy"><figcaption>The matcher on Hugging Face with its model card.</figcaption></figure>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <p>Code: <a href="https://github.com/DmytroYolkin/SearchAsHouses">github.com/DmytroYolkin/SearchAsHouses</a> · Matcher: <a href="https://huggingface.co/dmytroyolkin/searchashouses-matcher">huggingface.co/dmytroyolkin/searchashouses-matcher</a></p>
+  <p>Contains product safety alert data from Safety Gate, the EU rapid alert system for dangerous non-food products (European Commission, <a href="https://ec.europa.eu/safety-gate-alerts/">ec.europa.eu/safety-gate-alerts</a>), © European Union, 1995-2026, published under CC0 1.0. Product photos and brand names belong to their rightholders. Listings from Amazon Berkeley Objects (CC BY 4.0). SearchAsHouses is not affiliated with or endorsed by the European Commission.</p>
+</div></footer>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
