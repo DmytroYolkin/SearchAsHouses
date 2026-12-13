@@ -15,3 +15,14 @@ patches:
       kind: Ingress
       metadata:
         name: gateway
+  # The weekly refresh (#66) needs the Secret alerts-reader, made in production only: staging
+  # checks one bundle as built and gets no new alerts (#212). Run it by hand after
+  # `create_alerts_secret.sh` for this namespace: kubectl create job --from=cronjob/refresh-index
+  - target: {kind: CronJob, name: refresh-index}
+    patch: |
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: refresh-index
+      spec:
+        suspend: true
