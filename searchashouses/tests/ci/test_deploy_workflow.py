@@ -102,3 +102,15 @@ def test_gateway_and_llm_guard_come_from_ghcr_like_the_models_base():
     env = production["env"]
     assert env["GATEWAY_IMAGE"] == "${{ needs.staging.outputs.gateway_image }}"
     assert env["LLM_GUARD_IMAGE"] == "${{ needs.staging.outputs.llm_guard_image }}"
+
+
+def test_staging_does_not_run_the_weekly_index_refresh():
+    """Staging has no alerts-reader Secret (#212): its copy of refresh-index stays suspended."""
+    overlays = ROOT / "searchashouses" / "k8s" / "overlays"
+    staging = yaml.safe_load((overlays / "staging" / "kustomization.yaml").read_text("utf-8"))
+    production = yaml.safe_load((overlays / "production" / "kustomization.yaml").read_text("utf-8"))
+    target = {"kind": "CronJob", "name": "refresh-index"}
+    cronjob = [p for p in staging["patches"] if p["target"] == target]
+    assert len(cronjob) == 1
+    assert yaml.safe_load(cronjob[0]["patch"])["spec"]["suspend"] is True
+    assert "CronJob" not in str(production.get("patches", []))  # production refreshes
