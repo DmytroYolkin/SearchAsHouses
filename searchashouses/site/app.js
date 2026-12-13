@@ -30,9 +30,9 @@
 
   function draw(figure, chart) {
     const groups = chart.series.length;
-    const barH = 14, gap = 2, rowGap = 14, labelW = 170, plotW = 420, right = 70;
+    const barH = 13, gap = 2, rowGap = 12, labelW = 150, plotW = 290, right = 66;
     const rowH = groups * barH + (groups - 1) * gap;
-    const legendH = groups > 1 ? 26 : 0;
+    const legendH = (groups > 1 ? 26 : 0) + (chart.target ? 18 : 0);
     const height = legendH + chart.rows.length * (rowH + rowGap) + 22;
     const max = chart.max || Math.max(...chart.rows.flatMap((r) => r.slice(1))) * 1.1;
     const x = (v) => labelW + (Math.min(v, max) / max) * plotW;
@@ -58,7 +58,7 @@
     if (chart.target) {
       const tx = x(chart.target);
       el("line", { x1: tx, x2: tx, y1: legendH, y2: height - 18, class: "target" }, svg);
-      const t = el("text", { x: tx - 4, y: legendH + 10, class: "axis", "text-anchor": "end" }, svg);
+      const t = el("text", { x: tx, y: legendH - 5, class: "axis", "text-anchor": "middle" }, svg);
       t.textContent = chart.targetLabel;
     }
     chart.rows.forEach((row, r) => {
@@ -78,7 +78,7 @@
     });
 
     const caption = document.createElement("figcaption");
-    const title = document.createElement("strong");
+    const title = document.createElement("b");
     title.textContent = chart.title;
     caption.appendChild(title);
     figure.appendChild(caption);
@@ -120,7 +120,7 @@
   }
 
   function highlightNav() {
-    const links = [...document.querySelectorAll("nav a")];
+    const links = [...document.querySelectorAll(".toc a")];
     const observer = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
@@ -129,6 +129,48 @@
     }, { rootMargin: "-40% 0px -55% 0px" });
     document.querySelectorAll("main section[id]").forEach((s) => observer.observe(s));
   }
+
+
+  // Guided tour: a panel in the corner walks through the sections and explains how to read them.
+  const STEPS = [
+    ["overview", "What SearchAsHouses does", "A marketplace listing goes in; the most similar EU Safety Gate alerts, the likely hazard and a short note come out. The fact sheet sums up the measured results. A person always makes the decision."],
+    ["structure", "Three processes, one set of models", "Training runs in Azure ML, serving on a Kubernetes cluster, and a weekly job adds new alerts. The tool table explains the role of Azure ML, MLflow, GitHub Actions, Kubernetes and why Kubeflow was not needed. The tree shows where each part lives in the repository."],
+    ["data", "Data with version numbers", "Every dataset is a numbered data asset. Alerts are cleaned, translated and rewritten as seller-style listings, so the models learn from text that looks like what they will see."],
+    ["training", "The training pipeline, step by step", "Nine numbered steps, each with its input and output. The sweep tries four settings for the hazard model; MLflow records every number; evaluate decides whether the new model may be deployed."],
+    ["serving", "What runs in the cluster", "Each row is one Kubernetes object and why it exists: services, the database, the volume with the search index, and the Friday CronJob that refreshes it."],
+    ["api", "How another company would use it", "Five endpoints with a typed contract. The request and response are real. The numbered list shows where SearchAsHouses fits into BelBazaar's listing flow."],
+    ["automation", "Who starts what", "Each GitHub workflow has one job. 'view' opens a real run. A new model only reaches production when it beats the current one and I approve it."],
+    ["dashboards", "Reading the dashboards", "Each chart answers one question; the title says which. Colours mark the series named in the legend; hover over a bar for its value; the dashed line is a target; 'Show data' opens the numbers. Below the charts, every target is set next to its result."],
+    ["guardrails", "Keeping the AI note safe", "Eight checks stand between the language model and the officer. The chart counts the attack listings in the test set by the check that must stop them."],
+    ["rai", "Responsible AI", "The scorecard and the error tree show where the hazard model is weak; the list explains human control, privacy, fairness and limits."],
+    ["lessons", "What went wrong and how it was fixed", "Logs and versions show the real state of the system. This last table lists the main problems I hit and what fixed them. That is the end of the tour."],
+  ];
+  const panel = document.getElementById("tour");
+  let current = 0;
+  function showStep(i) {
+    document.querySelectorAll(".tour-focus").forEach((n) => n.classList.remove("tour-focus"));
+    current = i;
+    const [id, title, text] = STEPS[i];
+    const target = document.getElementById(id);
+    target.querySelector("h2").classList.add("tour-focus");
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById("tour-count").textContent = `Step ${i + 1} of ${STEPS.length}`;
+    document.getElementById("tour-title").textContent = title;
+    document.getElementById("tour-text").textContent = text;
+    document.getElementById("tour-back").disabled = i === 0;
+    document.getElementById("tour-next").textContent = i === STEPS.length - 1 ? "Finish" : "Next";
+    panel.hidden = false;
+  }
+  function closeTour() {
+    panel.hidden = true;
+    document.querySelectorAll(".tour-focus").forEach((n) => n.classList.remove("tour-focus"));
+  }
+  document.getElementById("tour-start").addEventListener("click", () => showStep(0));
+  document.getElementById("tour-next").addEventListener("click", () => (current < STEPS.length - 1 ? showStep(current + 1) : closeTour()));
+  document.getElementById("tour-back").addEventListener("click", () => current > 0 && showStep(current - 1));
+  document.getElementById("tour-close").addEventListener("click", closeTour);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) closeTour(); });
+  if (location.hash === "#tour") showStep(0); // a link to site/#tour opens the tour directly
 
   document.querySelectorAll("figure[data-chart]").forEach((f) => draw(f, window.SAH.charts[f.dataset.chart]));
   fillTables();
