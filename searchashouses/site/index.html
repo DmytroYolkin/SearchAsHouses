@@ -17,6 +17,7 @@
   <div class="meta">
     Dmytro Yolkin · Howest MCT · MLOps home project<br>
     Figures measured up to 13 December 2026<br>
+    <a href="https://github.com/DmytroYolkin/SearchAsHouses">Source code</a> · <a href="https://huggingface.co/dmytroyolkin/searchashouses-matcher">Model on Hugging Face</a><br>
     <button class="tour-start" type="button" id="tour-start">Take the tour of this site</button>
   </div>
 </div></header>
@@ -56,6 +57,7 @@
     <dt>Model in production</dt><dd>bundle 11, since 13 December 2026</dd>
     <dt>Alerts searched</dt><dd>12,451 Safety Gate alerts (2023-12 to 2026-12), refreshed weekly</dd>
     <dt>Finds the right alert</dt><dd>in the top 10 for 90% of the test listings (EN/NL/FR), at first place for 87% after re-ranking</dd>
+    <dt>Hand-written listings</dt><dd>right alert in the top 10 for 50 of 50 realistic Dutch/French listings; 38 of 50 pass the verdict threshold</dd>
     <dt>False alarms</dt><dd>1 per 1,000 normal listings; 89% of the flags show their right alert</dd>
     <dt>Speed</dt><dd>0.79 s for 95% of the requests (target: under 2 s)</dd>
     <dt>Safety of the note</dt><dd>33 of 33 attack listings caught, no invented alert references</dd>
@@ -271,6 +273,7 @@ searchashouses/
     <tr><td>all guardrail attacks caught, 0 invented references</td><td>33 of 33, 0</td><td class="met">met</td></tr>
     <tr><td>95% of /screen answers under 2 s</td><td>0.79 s</td><td class="met">met</td></tr>
   </table>
+  <p class="note"><b>How to read these results.</b> The verdict threshold is chosen on the same test set it is scored on, so precision and false alarms are slightly optimistic; the 50 hand-written listings are the independent check (38 of 50 flagged). The hazard target was first set on English alert texts and was not met there (+0.2 points); it was moved to the listing views that /screen classifies after the research in #113.</p>
   <h3>Search index over time</h3>
   <table id="index-table"><tr><th>Date</th><th>Alerts</th><th>Source</th></tr></table>
 </section>
