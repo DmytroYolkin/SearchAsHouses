@@ -9,7 +9,7 @@ All project code. Commands run from this folder unless a README says otherwise.
 | `azureml/components/` | one Azure ML component per pipeline step (`component.yml` + `src/`): validate_alerts, translate_nl_fr, build_pairs, embed_images, train_hazard, train_matcher, build_index, train_reranker, evaluate, register_bundle | each folder's README (local run of `src/*.py`, `cluster_run.yml`) |
 | `azureml/pipelines/` | `train_pipeline.yml` (training, hazard sweep) and `rai_pipeline.yml` (Responsible AI dashboard + scorecard) | `az ml job create -f azureml/pipelines/train_pipeline.yml --set inputs.git_commit=$(git rev-parse HEAD)` (train.yml does this) |
 | `azureml/schedules/` | monthly retrain schedule | `bash azureml/schedules/create_schedule.sh` |
-| `ingest/` | pull Safety Gate alerts and ABO listings, export officer decisions, register data assets | `python ingest/safetygate.py --since 2024-01-01`, `python ingest/register.py safetygate` |
+| `ingest/` | pull Safety Gate alerts and ABO listings, export officer decisions, register data assets | `python ingest/safetygate.py --since 2024-01-01`, `python ingest/register.py` (alerts; `abo_listings`, `officer_feedback`, `handwritten_test` as argument) |
 | `services/gateway/` | FastAPI gateway: /screen, /feedback, /health, /model-info, /officer page | `uvicorn gateway.main:app --port 8000` (in the folder) or the Docker image |
 | `services/models/` | models service (matcher + FAISS, re-ranker, hazard), bundle download, HuggingFace publish | `python services/models/fetch_bundle.py --version <v>`; `docker build -f services/models/Dockerfile.bundle ...` (deploy.ps1) |
 | `services/llm_guard/` | review note: prompt, guardrails G1-G7, fallback | `uvicorn llm_guard.main:app --port 8002` (in the folder) |
